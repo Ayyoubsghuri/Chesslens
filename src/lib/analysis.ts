@@ -252,6 +252,9 @@ export async function analyzeGame(
     console.warn('Only-move detection skipped', e);
   }
 
+  // Sacrifices that led to the game's checkmate (the engine's short line may not see the mate yet).
+  markGameSacrifices(analyzed);
+
   return analyzed;
 }
 
@@ -306,4 +309,36 @@ export function countByQuality(moves: AnalyzedMove[]) {
     missMoves: moves.filter((m) => m.quality === 'miss').length,
     bookMoves: moves.filter((m) => m.quality === 'book').length,
   };
+}
+
+/**
+ * Brilliant from the game itself: a sound move (good or better) that gives up a valuable piece (knight, bishop, rook or
+ * queen), the opponent takes it on the very next move, and the game then ends with the sacrificing side delivering
+ * checkmate within the next few moves. The engine's own line is often too short to see that mate (it shows "-6" rather
+ * than "mate in 4"), so this looks at what actually happened on the board.
+ * Only labels change (in place): accuracy comes from each move's win% loss and does not use the labels.
+ * Returns how many moves were upgraded.
+ */
+export function markGameSacrifices(moves: AnalyzedMove[], maxPlies = 12): number {
+  let changed = 0;
+  const GOOD: MoveQuality[] = ['best', 'great', 'excellent', 'good'];
+  for (let i = 0; i < moves.length - 1; i++) {
+    const m = moves[i];
+    if (!GOOD.includes(m.quality) || (m.winPercentLoss ?? 0) >= 2.5) continue;
+    try {
+      const played = new Chess(m.fenBefore).move(m.san);
+      if (!played || played.promotion) continue;
+      const line: string[] = [];
+      for (const n of moves.slice(i + 1, i + 1 + maxPlies)) {
+        const r = new Chess(n.fenBefore).move(n.san);
+        if (!r) break;
+        line.push(r.from + r.to + (r.promotion ?? ''));
+      }
+      if (brilliantSacrifice(m.fenBefore, played.from + played.to, line.join(' '), m.color, false, 0, maxPlies) === 'mate') {
+        m.quality = 'brilliant';
+        changed++;
+      }
+    } catch { /* skip this move */ }
+  }
+  return changed;
 }

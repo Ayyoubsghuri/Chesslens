@@ -117,6 +117,8 @@ export function brilliantSacrifice(
     let net = 0;
     let played = 0;
     let mated = false;
+    /** a plain trade: the piece taken on the first reply was simply won back on the next move */
+    let tradedBack = false;
     for (const uci of pv) {
       const m = playUci(chess, uci);
       if (!m) break;
@@ -129,10 +131,11 @@ export function brilliantSacrifice(
         lowPoint = Math.min(lowPoint, diff);
       } else {
         net = diff;
+        if (played === 2 && gaveValuable && diff > -2 && !chess.isCheckmate()) tradedBack = true;
       }
       if (chess.isCheckmate()) { mated = chess.turn() !== color; break; }
     }
-    if (played < 2 || !gaveValuable || lowPoint > -2) return null;
+    if (played < 2 || !gaveValuable || lowPoint > -2 || tradedBack) return null;
     if (mated || moverMates) return 'mate';
     if (net >= 1) return 'material';
     if (net <= -1 && winAfter >= 60) return 'position';
