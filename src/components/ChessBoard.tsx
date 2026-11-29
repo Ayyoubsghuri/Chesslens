@@ -1,3 +1,4 @@
+import { noteMatePosition } from '@/native';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
@@ -151,6 +152,11 @@ export function ChessBoard({
   }, [fen]);
 
   // Checkmate: the checkmated king shatters.
+  // The app buzzes when the position on the board BECOMES checkmate (not when a screen opens on one).
+  // (only mates are reported here: the end-of-game wrapper briefly holds the position before the mate, which must not
+  // count as "left the mate"; GameEndBoard reports the real position itself)
+  useEffect(() => { if (gameState.isCheckmate) noteMatePosition(fen.split(' ')[0], true); }, [fen, gameState.isCheckmate]);
+
   const mateClass = gameState.isCheckmate
     ? ` cb-mate-wave`
     : '';

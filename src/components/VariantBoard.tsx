@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react';
+import { Chess } from 'chess.js';
+import { noteMatePosition } from '@/native';
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
 import type { Key } from '@lichess-org/chessground/types';
@@ -61,6 +63,15 @@ export function VariantBoard({ fen, orientation, turn, movable, dests, lastMove,
     });
     api.current?.setAutoShapes(shapes);
   }, [fen, orientation, turn, movable, dests, lastMove, shapes, marks]);
+
+  // Checkmate (normal rules) or a king that was just taken (Secret Drawbacks): the app buzzes, once, when it happens.
+  useEffect(() => {
+    const place = fen.split(' ')[0];
+    let over = false;
+    if ((place.match(/k/gi) ?? []).length < 2) over = true;
+    else { try { over = new Chess(`${place} ${turn} - - 0 1`).isCheckmate(); } catch { over = false; } }
+    noteMatePosition(place, over);
+  }, [fen, turn]);
 
   return (
     <>
