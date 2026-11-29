@@ -1,3 +1,4 @@
+import { noteMatePosition } from '@/native';
 import { Component, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { Chess } from 'chess.js';
 
@@ -570,6 +571,8 @@ export function GameEndBoard({ fen, orientation, size, end, atFinalPosition, whi
     }
   }, [fen, end]);
   const active = enabled && (!!end || !!mate) && atFinalPosition;
+  // The app buzzes as soon as the game reaches checkmate (when the announcement starts), and again only after leaving it.
+  useEffect(() => { noteMatePosition(fen.split(' ')[0], !!mate); }, [fen, mate]);
   const [announced, setAnnounced] = useState(false);
   const [run, setRun] = useState(0);
   const [dismissed, setDismissed] = useState(false);

@@ -54,6 +54,19 @@ export function haptic() {
   try { plugin('Haptics')?.impact({ style: 'LIGHT' }); } catch { /* optional */ }
 }
 
+/** Checkmate (or the king taken in a variant): a strong buzz, then two heavy taps. Android app only. */
+export function hapticCheckmate() {
+  // also announced as an event (handy for tests, or a future sound effect)
+  try { window.dispatchEvent(new CustomEvent('chesslens:checkmate')); } catch { /* ignore */ }
+  const h = plugin('Haptics');
+  if (!h) return;
+  try {
+    h.vibrate({ duration: 380 });
+    window.setTimeout(() => { try { h.impact({ style: 'HEAVY' }); } catch { /* optional */ } }, 520);
+    window.setTimeout(() => { try { h.impact({ style: 'HEAVY' }); } catch { /* optional */ } }, 700);
+  } catch { /* optional */ }
+}
+
 /** Calls `cb` every time the app comes back to the foreground (and `cb` is also safe to call at launch). */
 export function onAppForeground(cb: () => void): () => void {
   const app = plugin('App');
@@ -85,4 +98,17 @@ export function onSharedText(cb: (text: string) => void): () => void {
     .then((h: any) => { handle = h; }).catch(() => {});
   Promise.resolve(p.getPending?.()).then((r: { text?: string } | undefined) => { if (r?.text) cb(String(r.text)); }).catch(() => {});
   return () => { try { handle?.remove?.(); } catch { /* ignore */ } };
+}
+
+/**
+ * Boards report every position they show. The app buzzes when a checkmate position appears that was not the one on
+ * screen just before (stepping onto the mating move, or playing it), not again while it stays on screen. Kept here,
+ * outside the board components, because boards are rebuilt when the end-of-game animation starts.
+ */
+let lastMate: string | null = null;
+export function noteMatePosition(placement: string, isMate: boolean) {
+  if (!isMate) { lastMate = null; return; }
+  if (placement === lastMate) return;
+  lastMate = placement;
+  hapticCheckmate();
 }
