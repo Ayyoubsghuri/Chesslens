@@ -106,6 +106,13 @@ export function brilliantSacrifice(
   moverMates: boolean,
   winAfter: number,
   maxPlies = 10,
+  /** 'position' needs the mover's winning chances after the move to be at least this (the app uses 50: holding counts). */
+  minPositionWin = 60,
+  /** App (Chess.com rule): the piece given lets you win MORE right back (a knight given to take a rook) - that counts. */
+  winBackCounts = false,
+  /** App: when the line is cut in the middle of captures, play them out (a queen taking a rook that is then taken back
+   *  is not "material won"). */
+  settleCaptures = false,
 ): SacrificePayoff | null {
   try {
     const chess = new Chess(fenBefore);
@@ -131,14 +138,28 @@ export function brilliantSacrifice(
         lowPoint = Math.min(lowPoint, diff);
       } else {
         net = diff;
-        if (played === 2 && gaveValuable && diff > -2 && !chess.isCheckmate()) tradedBack = true;
+        if (played === 2 && gaveValuable && diff > -2 && !(winBackCounts && diff >= 1) && !chess.isCheckmate()) tradedBack = true;
       }
       if (chess.isCheckmate()) { mated = chess.turn() !== color; break; }
+    }
+    if (settleCaptures && !mated) {
+      // the line stopped on a capture: follow the engine's recaptures (up to 4 more plies)
+      const rest = (continuation ?? '').split(/\s+/).filter(Boolean).slice(played, played + 4);
+      let last = chess.history({ verbose: true }).pop();
+      for (const uci of rest) {
+        if (!last?.captured) break;
+        const m = playUci(chess, uci);
+        if (!m) break;
+        played++;
+        const diff = material(chess, color) - before;
+        if (played % 2 === 1) { lowPoint = Math.min(lowPoint, diff); net = Math.min(net, diff); } else net = diff;
+        last = m;
+      }
     }
     if (played < 2 || !gaveValuable || lowPoint > -2 || tradedBack) return null;
     if (mated || moverMates) return 'mate';
     if (net >= 1) return 'material';
-    if (net <= -1 && winAfter >= 60) return 'position';
+    if (net <= -1 && winAfter >= minPositionWin) return 'position';
     return null;
   } catch {
     return null;

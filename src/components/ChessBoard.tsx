@@ -9,6 +9,8 @@ import type { MoveQuality } from '@/lib/types';
 import { createPortal } from 'react-dom';
 import { BookOpen, ThumbsUp, AlertCircle, AlertTriangle, XCircle, Star, HelpCircle, PartyPopper, X } from 'lucide-react';
 import { CoachAvatar } from './CoachBubble';
+import { isNeon } from '@/skin';
+import { CC_META, hexA } from './CcBadge';
 
 interface ChessBoardProps {
   /** Blunder correction: click the coach on a blunder and he runs onto the board, undoes it and plays the best move. Opt-in (AnalysisView turns it on). */
@@ -367,7 +369,10 @@ export function ChessBoard({
     !!badgeSquare &&
     (badgeSquare === gameState.checkedKingSquare || badgeSquare === gameState.winnerKingSquare) &&
     gameState.isCheckmate;
-  const showBadge = badgeSquare && moveQuality && moveQuality !== 'good' && !collidesWithResultBadge;
+  // App: like Chess.com, every classified move gets its badge and both squares tinted in its colour.
+  const ccStyle = isNeon;
+  const showBadge = badgeSquare && moveQuality && (ccStyle || moveQuality !== 'good') && !collidesWithResultBadge;
+  const ccTint = ccStyle && moveQuality && lastMove ? hexA(CC_META[moveQuality].color, 0.55) : undefined;
 
   const spotlight = showBadge && moveQuality ? SPOTLIGHT[moveQuality] : undefined;
   const spotlightOn = !!spotlight;
@@ -397,7 +402,7 @@ export function ChessBoard({
     for (const a of arrows ?? []) {
       autoShapes.push({ orig: a.from as Key, dest: a.to as Key, brush: a.color });
     }
-    if (annotationSquare && annotationColor) {
+    if (annotationSquare && annotationColor && !ccTint) {
       autoShapes.push({
         orig: annotationSquare as Key,
         brush: colorToBrush(annotationColor),
@@ -409,7 +414,7 @@ export function ChessBoard({
       fen,
       orientation,
       lastMove: lastMove
-        ? spotlightOn
+        ? spotlightOn && !ccTint
           ? [lastMove.to as Key]
           : [lastMove.from as Key, lastMove.to as Key]
         : undefined,
@@ -618,12 +623,13 @@ export function ChessBoard({
 
   return (
     <div
-      className={`relative w-full cb-green-board${spotlight ? ' cb-spotlight' : ''}${mateClass}${boardFx ? ` cb-fx-${boardFx.kind}` : ''}`}
+      className={`relative w-full cb-green-board${spotlight && !ccTint ? ' cb-spotlight' : ''}${ccTint ? ' cb-cc' : ''}${mateClass}${boardFx ? ` cb-fx-${boardFx.kind}` : ''}`}
       style={
         {
           maxWidth: size,
           containerType: 'inline-size',
           '--cb-tint': spotlight?.tint,
+          '--cb-cc-tint': ccTint,
           '--cb-fade-ms': `${MATE_FADE_MS}ms`,
           '--cb-mate-ms': `${MATE_STYLE_MS}ms`,
           '--cb-mate-delay': `${mateDelayS}s`,
@@ -785,6 +791,7 @@ export function ChessBoard({
         /* Blunder run: the real coach avatar disappears while his double is on the board */
         html.coach-away [data-coach-avatar] { visibility: hidden; }
         /* Tint the last-move squares while a brilliant / great move is shown */
+        .cb-cc .cg-wrap cg-board square.last-move { background-color: var(--cb-cc-tint) !important; }
         .cb-spotlight .cg-wrap cg-board square.last-move {
           background-color: var(--cb-tint);
         }
@@ -1375,7 +1382,7 @@ function BoardBadge({
   orientation: 'white' | 'black';
 }) {
   const pos = getSquarePosition(square, orientation);
-  const meta = BADGE_META[quality];
+  const meta = (isNeon ? CC_META : BADGE_META)[quality];
   const Icon = meta.icon;
   const marks = marksFor(quality);
 

@@ -1,12 +1,16 @@
 import { useEffect, useRef } from 'react';
 import type { AnalyzedMove, MoveQuality } from '@/lib/types';
 import { formatEval } from '@/lib/engine';
+import { isNeon } from '@/skin';
+import { CcBadge, CC_NOTABLE, CC_SHOWN } from './CcBadge';
 import { CheckCircle2, ThumbsUp, Minus, BookOpen, AlertCircle, AlertTriangle, XCircle, Star, HelpCircle, Sparkles } from 'lucide-react';
 
 interface MoveListProps {
   moves: AnalyzedMove[];
   currentIndex: number;
   onSelect: (index: number) => void;
+  /** Label shown for a move (defaults to the stored one). */
+  qualityOf?: (m: AnalyzedMove) => MoveQuality;
 }
 
 const QUALITY_META: Record<MoveQuality, { color: string; bg: string; icon: any; label: string }> = {
@@ -22,7 +26,7 @@ const QUALITY_META: Record<MoveQuality, { color: string; bg: string; icon: any; 
   miss:      { color: '#e040fb', bg: '#e040fb20', icon: HelpCircle, label: 'Miss' },
 };
 
-export function MoveList({ moves, currentIndex, onSelect }: MoveListProps) {
+export function MoveList({ moves, currentIndex, onSelect, qualityOf }: MoveListProps) {
   const ref = useRef<HTMLDivElement>(null);
   const pairs: { white?: AnalyzedMove; black?: AnalyzedMove }[] = [];
   for (let i = 0; i < moves.length; i += 2) {
@@ -49,15 +53,29 @@ export function MoveList({ moves, currentIndex, onSelect }: MoveListProps) {
           className={`grid grid-cols-[1.75rem_minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-1 rounded-lg transition-colors hover:bg-ink-800/40 ${i % 2 ? 'bg-ink-800/25' : ''}`}
         >
           <span className="text-right text-xs text-ink-400 pr-1">{i + 1}.</span>
-          {pair.white ? <MoveButton move={pair.white} isCurrent={pair.white.index === currentIndex} onSelect={onSelect} /> : <span />}
-          {pair.black ? <MoveButton move={pair.black} isCurrent={pair.black.index === currentIndex} onSelect={onSelect} /> : <span />}
+          {pair.white ? <MoveButton move={pair.white} q={qualityOf?.(pair.white)} isCurrent={pair.white.index === currentIndex} onSelect={onSelect} /> : <span />}
+          {pair.black ? <MoveButton move={pair.black} q={qualityOf?.(pair.black)} isCurrent={pair.black.index === currentIndex} onSelect={onSelect} /> : <span />}
         </div>
       ))}
     </div>
   );
 }
 
-function MoveButton({ move, isCurrent, onSelect }: { move: AnalyzedMove; isCurrent: boolean; onSelect: (i: number) => void }) {
+function MoveButton({ move, q, isCurrent, onSelect }: { move: AnalyzedMove; q?: MoveQuality; isCurrent: boolean; onSelect: (i: number) => void }) {
+  const quality = q ?? move.quality;
+  // App: Chess.com's move list - a badge only on the moves that matter, no numbers after each move.
+  if (isNeon) {
+    return (
+      <button
+        data-current={isCurrent || undefined}
+        onClick={() => onSelect(move.index)}
+        className={`flex min-w-0 items-center gap-1.5 rounded-md px-2 py-2 text-left text-[15px] font-semibold transition-colors ${isCurrent ? 'bg-ink-700 text-white' : 'text-ink-200 active:bg-ink-800'}`}
+      >
+        {CC_SHOWN.has(quality) ? <CcBadge quality={quality} size={18} /> : <span className="w-[18px] shrink-0" />}
+        <span className="min-w-0 truncate" style={CC_NOTABLE.has(quality) && !isCurrent ? { color: qualityText(quality) } : undefined}>{move.san}</span>
+      </button>
+    );
+  }
   // Fallback so an unexpected quality value can never crash the list.
   const meta = QUALITY_META[move.quality] ?? QUALITY_META.good;
   const Icon = meta.icon;
@@ -89,4 +107,9 @@ function MoveButton({ move, isCurrent, onSelect }: { move: AnalyzedMove; isCurre
       )}
     </button>
   );
+}
+
+/** Chess.com tints the move text of marked moves in the badge colour. */
+function qualityText(q: MoveQuality): string {
+  return q === 'brilliant' ? '#26c2bd' : q === 'great' ? '#7fa6c9' : q === 'inaccuracy' ? '#f7c045' : q === 'mistake' ? '#f0a04b' : q === 'miss' ? '#ff7f6b' : q === 'blunder' ? '#ff5a4a' : '#e5e5e5';
 }

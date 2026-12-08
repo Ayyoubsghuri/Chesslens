@@ -5,6 +5,7 @@ import { getMoveHistory } from './pgn';
 import { BookWalker } from './openings';
 import { detectSacrifice, brilliantSacrifice } from './sacrifice';
 import { markOnlyMoves } from './only-move';
+import { isNeon } from '@/skin';
 import { accuracyFromLosses, moveLosses } from './accuracy-model';
 
 /**
@@ -112,8 +113,9 @@ export function classifyMove(
   const isPromotion = playedMove.length > 4;
   if (nearBest && !isPromotion) {
     const moverMate = evalAfter.mate !== null ? (color === 'w' ? evalAfter.mate : -evalAfter.mate) : null;
-    const payoff = brilliantSacrifice(fenBefore, playedMove, evalAfter.continuation, color, moverMate !== null && moverMate > 0, winAfter);
-    if (payoff && (payoff === 'mate' || (!hadForcedWin && winBefore < 85))) {
+    // App: the line's captures are played out, and a move that leaves you losing is never brilliant (Chess.com).
+    const payoff = brilliantSacrifice(fenBefore, playedMove, evalAfter.continuation, color, moverMate !== null && moverMate > 0, winAfter, 10, 60, false, isNeon);
+    if (payoff && (!isNeon || winAfter >= 45) && (payoff === 'mate' || (!hadForcedWin && winBefore < 85))) {
       return { quality: 'brilliant', delta, isBest, evalLoss, winPercentLoss };
     }
   }
@@ -254,6 +256,8 @@ export async function analyzeGame(
 
   // Sacrifices that led to the game's checkmate (the engine's short line may not see the mate yet).
   markGameSacrifices(analyzed);
+  // App: Chess.com's wider brilliant rule (labels only).
+  if (isNeon) markChesscomBrilliants(analyzed);
 
   return analyzed;
 }
@@ -325,20 +329,72 @@ export function markGameSacrifices(moves: AnalyzedMove[], maxPlies = 12): number
   for (let i = 0; i < moves.length - 1; i++) {
     const m = moves[i];
     if (!GOOD.includes(m.quality) || (m.winPercentLoss ?? 0) >= 2.5) continue;
-    try {
-      const played = new Chess(m.fenBefore).move(m.san);
-      if (!played || played.promotion) continue;
-      const line: string[] = [];
-      for (const n of moves.slice(i + 1, i + 1 + maxPlies)) {
-        const r = new Chess(n.fenBefore).move(n.san);
-        if (!r) break;
-        line.push(r.from + r.to + (r.promotion ?? ''));
-      }
-      if (brilliantSacrifice(m.fenBefore, played.from + played.to, line.join(' '), m.color, false, 0, maxPlies) === 'mate') {
-        m.quality = 'brilliant';
-        changed++;
-      }
-    } catch { /* skip this move */ }
+    if (gameMateSacrifice(moves, i, maxPlies)) {
+      m.quality = 'brilliant';
+      changed++;
+    }
   }
   return changed;
+}
+
+/** Move i gave up a valuable piece and the game itself ended in mate by the sacrificing side within `maxPlies`. */
+function gameMateSacrifice(moves: AnalyzedMove[], i: number, maxPlies = 12): boolean {
+  const m = moves[i];
+  try {
+    const played = new Chess(m.fenBefore).move(m.san);
+    if (!played || played.promotion) return false;
+    const line: string[] = [];
+    for (const n of moves.slice(i + 1, i + 1 + maxPlies)) {
+      const r = new Chess(n.fenBefore).move(n.san);
+      if (!r) break;
+      line.push(r.from + r.to + (r.promotion ?? ''));
+    }
+    return brilliantSacrifice(m.fenBefore, played.from + played.to, line.join(' '), m.color, false, 0, maxPlies) === 'mate';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * App only — Chess.com's brilliant: a real sacrifice of a valuable piece (same detection as everywhere: the opponent
+ * takes a knight, bishop, rook or queen right away and it is not simply traded back) played as the best move or
+ * within a hair of it, after which the mover is NOT worse. Unlike the website rule it also counts:
+ *   - sacrifices made while already winning (e.g. a rook given to break open the king when +7),
+ *   - sacrifices that only save the game (the one move that holds the draw).
+ * Labels only, in place (accuracy uses the win% loss, never the label). Returns how many moves were upgraded.
+ */
+export function markChesscomBrilliants(moves: AnalyzedMove[]): number {
+  let changed = 0;
+  const GOOD: MoveQuality[] = ['best', 'great', 'excellent', 'good'];
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    if (m.quality === 'brilliant') {
+      // re-check labels saved by older versions (e.g. a losing recapture once read as "material won")
+      if (!appBrilliant(m) && !gameMateSacrifice(moves, i)) {
+        m.quality = m.isBestMove || (m.winPercentLoss ?? 0) < 0.4 ? 'best' : 'excellent';
+        changed++;
+      }
+      continue;
+    }
+    if (GOOD.includes(m.quality) && appBrilliant(m)) { m.quality = 'brilliant'; changed++; }
+  }
+  return changed;
+}
+
+function appBrilliant(m: AnalyzedMove): boolean {
+  if (!m.evalBefore || !m.evalAfter) return false;
+  try {
+    const played = new Chess(m.fenBefore).move(m.san);
+    if (!played || played.promotion) return false;
+    const winBefore = winPercentFor(m.evalBefore, m.color);
+    const winAfter = winPercentFor(m.evalAfter, m.color);
+    const rawLoss = Math.max(0, winBefore - winAfter);
+    const isBest = m.isBestMove || (m.evalBefore.bestMove ?? '').slice(0, 4) === played.from + played.to;
+    if (!isBest && rawLoss >= 1.5) return false;
+    if (winAfter < 45) return false; // a sacrifice that leaves you worse is not brilliant
+    const moverMate = m.evalAfter.mate !== null ? (m.color === 'w' ? m.evalAfter.mate : -m.evalAfter.mate) : null;
+    return !!brilliantSacrifice(m.fenBefore, played.from + played.to, m.evalAfter.continuation, m.color, moverMate !== null && moverMate > 0, winAfter, 10, 45, true, true);
+  } catch {
+    return false;
+  }
 }
