@@ -21,90 +21,94 @@ function noise(ctx: BaseAudioContext): AudioBuffer {
   return b;
 }
 
-/** A short burst of filtered noise (the "click" of wood on wood). */
-function click(ctx: BaseAudioContext, out: AudioNode, t: number, freq: number, q: number, gain: number, dur: number) {
-  const src = ctx.createBufferSource();
-  src.buffer = noise(ctx);
-  const f = ctx.createBiquadFilter();
-  f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(gain, t + 0.002);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  src.connect(f).connect(g).connect(out);
-  src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.02);
+
+
+
+/**
+ * A wooden tap: a few tuned partials that ring for a few milliseconds, plus a tiny click.
+ * `parts` = [frequency Hz, level, decay time-constant s]. This is what makes a piece sound like wood on a board.
+ */
+function tap(ctx: BaseAudioContext, out: AudioNode, t: number, parts: [number, number, number][], clickLvl: number, clickFreq: number, pitch = 1) {
+  for (const [f, lvl, tau] of parts) {
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = f * pitch;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(lvl, t + 0.0007);
+    g.gain.setTargetAtTime(0, t + 0.0007, tau);
+    o.connect(g).connect(out);
+    o.start(t); o.stop(t + 0.0007 + tau * 9);
+    // the board's quiet ring after the hit
+    if (tau < 0.012) {
+      const r = ctx.createOscillator();
+      r.type = 'sine'; r.frequency.value = f * pitch * 0.997;
+      const rg = ctx.createGain();
+      rg.gain.setValueAtTime(0, t);
+      rg.gain.linearRampToValueAtTime(lvl * 0.035, t + 0.003);
+      rg.gain.setTargetAtTime(0, t + 0.003, 0.028);
+      r.connect(rg).connect(out);
+      r.start(t); r.stop(t + 0.25);
+    }
+  }
+  if (clickLvl > 0) {
+    const src = ctx.createBufferSource();
+    src.buffer = noise(ctx);
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass'; f.frequency.value = clickFreq; f.Q.value = 0.9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(clickLvl, t + 0.0004);
+    g.gain.setTargetAtTime(0, t + 0.0004, 0.0012);
+    src.connect(f).connect(g).connect(out);
+    src.start(t, Math.random() * 0.5); src.stop(t + 0.015);
+  }
 }
 
-/** A tone that falls in pitch (the body "thump" of the piece). */
-function thump(ctx: BaseAudioContext, out: AudioNode, t: number, f0: number, f1: number, gain: number, dur: number, type: OscillatorType = 'sine') {
-  const o = ctx.createOscillator();
-  o.type = type;
-  o.frequency.setValueAtTime(f0, t);
-  o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(gain, t + 0.004);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(out);
-  o.start(t); o.stop(t + dur + 0.02);
-}
-
-function tone(ctx: BaseAudioContext, out: AudioNode, t: number, freq: number, gain: number, dur: number, type: OscillatorType = 'triangle', attack = 0.01) {
-  const o = ctx.createOscillator();
-  o.type = type; o.frequency.value = freq;
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(gain, t + attack);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(g).connect(out);
-  o.start(t); o.stop(t + dur + 0.05);
-}
+// partial sets (frequency, level, decay)
+const MOVE: [number, number, number][] = [[465, 0.3, 0.0065], [930, 0.55, 0.005], [1390, 0.24, 0.0035]];
+const CAPTURE: [number, number, number][] = [[560, 0.45, 0.0065], [910, 0.5, 0.0065], [1290, 0.34, 0.0075], [1455, 0.28, 0.0065], [2150, 0.16, 0.004]];
+const CHECK: [number, number, number][] = [[480, 0.15, 0.004], [890, 0.4, 0.0045], [1020, 0.36, 0.004], [1750, 0.42, 0.0035], [2700, 0.34, 0.0025], [4200, 0.18, 0.0015]];
+const NOTIFY: [number, number, number][] = [[392, 0.5, 0.03], [784, 0.12, 0.015]];
 
 /** Schedules one sound at time `t` (seconds, on ctx's clock) into `out`. `vol` scales it. */
 export function scheduleSound(ctx: BaseAudioContext, out: AudioNode, kind: SoundKind, t: number, vol = 1) {
   const g = ctx.createGain();
   g.gain.value = vol;
   g.connect(out);
+  const vary = 0.97 + Math.random() * 0.06; // no two taps exactly alike
   switch (kind) {
     case 'move':
-      click(ctx, g, t, 1700, 1.4, 0.55, 0.05);
-      thump(ctx, g, t, 210, 95, 0.45, 0.07);
+      tap(ctx, g, t, MOVE, 0.18, 1600, vary);
       break;
     case 'castle':
-      click(ctx, g, t, 1700, 1.4, 0.5, 0.05);
-      thump(ctx, g, t, 210, 95, 0.4, 0.07);
-      click(ctx, g, t + 0.11, 1900, 1.4, 0.5, 0.05);
-      thump(ctx, g, t + 0.11, 230, 100, 0.4, 0.07);
+      tap(ctx, g, t, MOVE, 0.16, 1600, vary);
+      tap(ctx, g, t + 0.072, MOVE, 0.16, 1700, vary * 1.04);
       break;
     case 'capture':
-      click(ctx, g, t, 2600, 1.1, 0.8, 0.06);
-      click(ctx, g, t + 0.028, 1400, 1.6, 0.45, 0.06);
-      thump(ctx, g, t, 260, 70, 0.6, 0.11);
+      tap(ctx, g, t, CAPTURE, 0.26, 2400, vary);
+      tap(ctx, g, t + 0.011, [[1290, 0.12, 0.004]], 0.05, 2600, vary * 1.05);
       break;
     case 'check':
-      click(ctx, g, t, 1800, 1.4, 0.5, 0.05);
-      thump(ctx, g, t, 210, 95, 0.4, 0.07);
-      tone(ctx, g, t + 0.05, 988, 0.13, 0.16, 'square');
-      tone(ctx, g, t + 0.13, 1319, 0.11, 0.22, 'square');
+      tap(ctx, g, t, CHECK, 0.4, 4000, vary);
       break;
     case 'promote':
-      click(ctx, g, t, 1700, 1.4, 0.5, 0.05);
-      [784, 988, 1175, 1568].forEach((f, i) => tone(ctx, g, t + 0.05 + i * 0.05, f, 0.12, 0.25));
+      tap(ctx, g, t, MOVE, 0.18, 1600, vary);
+      tap(ctx, g, t + 0.09, [[1175, 0.18, 0.04], [1568, 0.12, 0.04]], 0, 0);
       break;
-    case 'mate': {
-      click(ctx, g, t, 2600, 1.1, 0.8, 0.07);
-      thump(ctx, g, t, 140, 32, 0.95, 1.4);
-      // dark minor chord swelling out
-      [220, 261.6, 329.6, 110].forEach((f) => tone(ctx, g, t + 0.03, f, 0.09, 1.8, 'sawtooth', 0.02));
-      click(ctx, g, t + 0.02, 400, 0.7, 0.4, 0.9);
+    case 'mate':
+      // the final tap, then a soft two-note "game over"
+      tap(ctx, g, t, CAPTURE, 0.26, 2400, vary);
+      tap(ctx, g, t + 0.05, CHECK, 0.15, 3000, vary);
+      tap(ctx, g, t + 0.17, NOTIFY, 0, 0);
+      tap(ctx, g, t + 0.31, NOTIFY, 0, 0, 1.335);
       break;
-    }
     case 'brilliant':
-      [1047, 1319, 1568, 2093, 2637].forEach((f, i) => tone(ctx, g, t + i * 0.055, f, 0.1, 0.5, 'sine'));
+      [1047, 1319, 1568, 2093].forEach((f, i) => tap(ctx, g, t + i * 0.06, [[f, 0.14, 0.09]], 0, 0));
       break;
     case 'blunder':
-      tone(ctx, g, t, 233, 0.14, 0.35, 'sawtooth');
-      tone(ctx, g, t + 0.16, 185, 0.14, 0.5, 'sawtooth');
+      tap(ctx, g, t, [[311, 0.35, 0.05], [233, 0.25, 0.06]], 0, 0);
+      tap(ctx, g, t + 0.15, [[233, 0.35, 0.08], [185, 0.25, 0.09]], 0, 0);
       break;
   }
 }
@@ -142,7 +146,7 @@ export function playSound(kind: SoundKind) {
   if (!soundsOn()) return;
   const ctx = liveCtx();
   if (!ctx) return;
-  try { scheduleSound(ctx, ctx.destination, kind, ctx.currentTime + 0.005, 0.9); } catch { /* no sound */ }
+  try { scheduleSound(ctx, ctx.destination, kind, ctx.currentTime + 0.005, 0.75); } catch { /* no sound */ }
 }
 
 /**
