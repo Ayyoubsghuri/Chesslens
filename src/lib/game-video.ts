@@ -487,15 +487,17 @@ interface Cam { fx: number; fy: number; zoom: number; rot: number }
 
 /** Where the camera looks for step k (board space: 0..BOARD). */
 function camFor(tl: TL, k: number, white: boolean): Cam {
-  if (k < 0) return { fx: BOARD / 2, fy: BOARD / 2, zoom: 0.86, rot: 0 };
+  if (k < 0) return { fx: BOARD / 2, fy: BOARD / 2, zoom: 0.92, rot: 0 };
   const st = tl.steps[k];
   const sq = st.to ? sqXY(st.to, white) : { x: BOARD / 2 - SQ / 2, y: BOARD_Y + BOARD / 2 - SQ / 2 };
   const tx = sq.x + SQ / 2, ty = sq.y - BOARD_Y + SQ / 2;
   const big = st.mate || BIG.has(st.quality);
-  const pull = big ? 0.8 : 0.32;
+  // Normal moves: the board stays straight and still, only a gentle push toward the move.
+  // Big moments (brilliant, blunder, mate...): zoom in close with a small tilt.
+  const pull = big ? 0.8 : 0.12;
   const sign = k % 2 === 0 ? 1 : -1;
-  const rot = (sign * (5 + ((k * 37) % 9))) * (big ? 0.45 : 1) * (Math.PI / 180);
-  const zoom = big ? 1.85 : 0.98 + ((k * 13) % 4) * 0.05;
+  const rot = big ? sign * 4 * (Math.PI / 180) : 0;
+  const zoom = big ? 1.8 : 1.0;
   return { fx: BOARD / 2 + (tx - BOARD / 2) * pull, fy: BOARD / 2 + (ty - BOARD / 2) * pull, zoom, rot };
 }
 
@@ -547,16 +549,16 @@ function drawEditFrame(ctx: CanvasRenderingContext2D, t: number, a: AnalysisResu
   let cam: Cam;
   if (!step) {
     const q = easeOut(t / tl.introEnd);
-    cam = lerpCam({ fx: BOARD / 2, fy: BOARD / 2, zoom: 1.9, rot: -0.5 }, camFor(tl, -1, white), q);
+    cam = lerpCam({ fx: BOARD / 2, fy: BOARD / 2, zoom: 1.5, rot: -0.12 }, camFor(tl, -1, white), q);
   } else {
     const swing = easeOut((t - step.start) / 0.32);
     cam = lerpCam(camFor(tl, k - 1, white), camFor(tl, k, white), swing);
-    if (since > 0) cam.zoom *= 1 + 0.07 * Math.exp(-since * 9);
-    if ((step.mate || BIG.has(step.quality)) && since > 0) { cam.zoom *= 1 + Math.min(since, 2) * 0.05; cam.rot += since * 0.03; }
+    if (since > 0) cam.zoom *= 1 + 0.035 * Math.exp(-since * 9);
+    if ((step.mate || BIG.has(step.quality)) && since > 0) cam.zoom *= 1 + Math.min(since, 2) * 0.05;
   }
   if (t >= tl.outroStart) {
     const q = easeOut((t - tl.outroStart) / 1.2);
-    cam = lerpCam(cam, { fx: BOARD / 2, fy: BOARD / 2, zoom: 0.7, rot: 0.12 }, q);
+    cam = lerpCam(cam, { fx: BOARD / 2, fy: BOARD / 2, zoom: 0.75, rot: 0 }, q);
   }
   // shake on captures, checks and mate
   let sx = 0, sy = 0;
@@ -865,8 +867,11 @@ export async function renderGameVideo(a: AnalysisResult, opt: VideoOptions, onPr
   const paint = (t: number, first: boolean) => {
     if (!tl.edit) { drawFrame(ctx, t, a, tl, assets, opt); return; }
     drawEditFrame(ctx, t, a, tl, assets, opt);
-    const st = tl.steps.find((s) => s.start <= t && t < s.start + 0.3);
-    const blur = first ? 0 : st ? 0.5 * (1 - (t - st.start) / 0.3) : 0;
+    // blur only while the camera swings into or out of a big moment
+    const si = tl.steps.findIndex((s) => s.start <= t && t < s.start + 0.3);
+    const st = si >= 0 ? tl.steps[si] : null;
+    const bigAt = (i: number) => i >= 0 && !!tl.steps[i] && (tl.steps[i].mate || BIG.has(tl.steps[i].quality));
+    const blur = first || !st || !(bigAt(si) || bigAt(si - 1)) ? 0 : 0.45 * (1 - (t - st.start) / 0.3);
     if (blur > 0.02) { ctx.globalAlpha = blur; ctx.drawImage(prev, 0, 0); ctx.globalAlpha = 1; }
     pctx.drawImage(canvas, 0, 0);
   };
