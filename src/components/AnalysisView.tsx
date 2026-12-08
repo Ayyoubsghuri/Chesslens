@@ -24,7 +24,7 @@ import { getGameOutcome } from '@/lib/outcome';
 import { sceneSquares, sceneLines, type SceneLine, type ExplainInput, type Scene, type SceneArrow, type SceneEval } from '@/lib/coach-explain';
 import type { AnalysisResult, AnalyzedMove, MoveQuality, PieceColor } from '@/lib/types';
 import { isNeon } from '@/skin';
-import { CcBadge, CC_NOTABLE } from '@/components/CcBadge';
+import { CcBadge, CC_SHOWN } from '@/components/CcBadge';
 import { EngineLines } from '@/components/EngineLines';
 import { GameVideoSheet } from '@/components/GameVideo';
 import { Film } from 'lucide-react';
@@ -2346,7 +2346,7 @@ function MobileMoveStrip({ moves, currentIndex, onSelect, flat }: { moves: Analy
             onClick={() => onSelect(i)}
             className={`px-2 py-1 rounded-md text-[15px] font-medium ${isNeon ? 'inline-flex items-center gap-1' : ''} ${i === currentIndex ? 'bg-brand-500/25 text-brand-200' : 'text-ink-200 active:bg-ink-800'}`}
           >
-            {isNeon && CC_NOTABLE.has(correctedQuality(m)) && <CcBadge quality={correctedQuality(m)} size={15} />}
+            {isNeon && CC_SHOWN.has(correctedQuality(m)) && <CcBadge quality={correctedQuality(m)} size={15} />}
             {m.san}
           </button>
         </span>

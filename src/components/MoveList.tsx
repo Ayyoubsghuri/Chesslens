@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { AnalyzedMove, MoveQuality } from '@/lib/types';
 import { formatEval } from '@/lib/engine';
 import { isNeon } from '@/skin';
-import { CcBadge, CC_NOTABLE } from './CcBadge';
+import { CcBadge, CC_NOTABLE, CC_SHOWN } from './CcBadge';
 import { CheckCircle2, ThumbsUp, Minus, BookOpen, AlertCircle, AlertTriangle, XCircle, Star, HelpCircle, Sparkles } from 'lucide-react';
 
 interface MoveListProps {
@@ -71,7 +71,7 @@ function MoveButton({ move, q, isCurrent, onSelect }: { move: AnalyzedMove; q?: 
         onClick={() => onSelect(move.index)}
         className={`flex min-w-0 items-center gap-1.5 rounded-md px-2 py-2 text-left text-[15px] font-semibold transition-colors ${isCurrent ? 'bg-ink-700 text-white' : 'text-ink-200 active:bg-ink-800'}`}
       >
-        {CC_NOTABLE.has(quality) ? <CcBadge quality={quality} size={18} /> : <span className="w-[18px] shrink-0" />}
+        {CC_SHOWN.has(quality) ? <CcBadge quality={quality} size={18} /> : <span className="w-[18px] shrink-0" />}
         <span className="min-w-0 truncate" style={CC_NOTABLE.has(quality) && !isCurrent ? { color: qualityText(quality) } : undefined}>{move.san}</span>
       </button>
     );

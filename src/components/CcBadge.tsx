@@ -18,6 +18,9 @@ export const CC_META: Record<MoveQuality, { color: string; icon: any; symbol: st
 /** The classes Chess.com marks in its move list (the rest stay plain). */
 export const CC_NOTABLE: ReadonlySet<MoveQuality> = new Set(['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder']);
 
+/** Every class gets its badge in the app's move list and strip. */
+export const CC_SHOWN: ReadonlySet<MoveQuality> = new Set(['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'miss', 'blunder']);
+
 export const hexA = (hex: string, a: number) => {
   const n = parseInt(hex.slice(1), 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
