@@ -119,6 +119,8 @@ export interface Settings {
   coachVoiceName?: string;
   /** The coach's bubble mixes in short Darija (Moroccan Arabic) reactions. On unless set to false. */
   darijaComments?: boolean;
+  /** App: move / capture / check / checkmate sounds (on unless turned off). */
+  moveSounds?: boolean;
   /** End-of-game announcement + animations (resign, timeout, draw, checkmate...). On unless set to false. */
   endAnimations?: boolean;
   /** When a PGN is on the clipboard (phone app at launch, web after you allowed clipboard access), offer to import and analyze it. On unless set to false. */

@@ -22,6 +22,8 @@ type Phase =
 export function GameVideoSheet({ analysis, orientation, accuracy, qualityOf, onClose }: Props) {
   const [phase, setPhase] = useState<Phase>({ k: 'pick' });
   const [speed, setSpeed] = useState<'normal' | 'fast'>('normal');
+  const [style, setStyle] = useState<'edit' | 'review'>('edit');
+  const [music, setMusic] = useState(true);
   const abort = useRef<AbortController | null>(null);
   const urlRef = useRef<string | null>(null);
 
@@ -37,7 +39,7 @@ export function GameVideoSheet({ analysis, orientation, accuracy, qualityOf, onC
     abort.current = ac;
     setPhase({ k: 'render', f: 0 });
     try {
-      const video = await renderGameVideo(analysis, { orientation, accuracy, qualityOf, speed, signal: ac.signal }, (f) => setPhase({ k: 'render', f }));
+      const video = await renderGameVideo(analysis, { orientation, accuracy, qualityOf, speed, style, music, signal: ac.signal }, (f) => setPhase({ k: 'render', f }));
       const url = URL.createObjectURL(video.blob);
       urlRef.current = url;
       let saved: SavedFile | null = null, saveError: string | null = null;
@@ -76,7 +78,33 @@ export function GameVideoSheet({ analysis, orientation, accuracy, qualityOf, onC
 
         {phase.k === 'pick' && (
           <>
-            <p className="mb-3 text-sm text-ink-300">Every move with its badge (brilliant, best, blunder…), the eval bar, the best move on mistakes, and the result with accuracies at the end. Vertical, ready for WhatsApp, TikTok or Reels.</p>
+            <div className="mb-3 grid grid-cols-2 gap-2" role="group" aria-label="Style">
+              {([['edit', 'Edit', 'Zooms, neon, beat'], ['review', 'Review', 'Badges, eval bar']] as const).map(([k, label, sub]) => (
+                <button key={k} onClick={() => setStyle(k)} className={`rounded-2xl px-3 py-2.5 text-left ${style === k ? 'bg-brand-500 text-ink-950' : 'bg-ink-800 text-ink-200'}`}>
+                  <span className="block text-sm font-bold">{label}</span>
+                  <span className={`block text-xs ${style === k ? 'text-ink-900' : 'text-ink-400'}`}>{sub}</span>
+                </button>
+              ))}
+            </div>
+            <p className="mb-3 text-sm text-ink-300">
+              {style === 'edit'
+                ? 'A TikTok-style edit: the camera swings and zooms into every move on the beat, neon squares, shakes on captures, big BRILLIANT / BLUNDER / CHECKMATE moments. With move, capture and checkmate sounds.'
+                : 'Every move with its badge, the eval bar and the best move on mistakes, with move sounds. Ends on the result and accuracies.'}
+            </p>
+            {style === 'edit' && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={music}
+                onClick={() => setMusic(!music)}
+                className="mb-3 flex w-full items-center justify-between rounded-2xl bg-ink-800 px-3.5 py-2.5 text-sm font-semibold text-ink-100"
+              >
+                Background beat
+                <span className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${music ? 'bg-brand-500' : 'bg-ink-600'}`}>
+                  <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${music ? 'left-[22px]' : 'left-0.5'}`} />
+                </span>
+              </button>
+            )}
             <div className="mb-4 flex gap-2" role="group" aria-label="Speed">
               {(['normal', 'fast'] as const).map((s) => (
                 <button key={s} onClick={() => setSpeed(s)} className={`h-10 flex-1 rounded-full text-sm font-bold ${speed === s ? 'bg-brand-500 text-ink-950' : 'bg-ink-800 text-ink-300'}`}>

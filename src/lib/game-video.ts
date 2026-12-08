@@ -14,6 +14,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 import cburnett from '@lichess-org/chessground/assets/chessground.cburnett.css?raw';
 import type { AnalysisResult, AnalyzedMove, EngineEval, MoveQuality } from './types';
 import { CC_META, CC_NOTABLE, hexA } from '@/components/CcBadge';
+import { scheduleSound, soundForMove, type SoundKind } from './sounds';
 
 export interface VideoOptions {
   orientation: 'white' | 'black';
@@ -23,6 +24,10 @@ export interface VideoOptions {
   qualityOf?: (m: AnalyzedMove) => MoveQuality;
   /** 'normal' ≈ 1 s a move, 'fast' ≈ 0.55 s. */
   speed?: 'normal' | 'fast';
+  /** 'edit': TikTok-style edit (tilted board, camera zooms, neon glow, beat). 'review': the classic review layout. */
+  style?: 'edit' | 'review';
+  /** Edit style: background beat (move sounds are always in). */
+  music?: boolean;
   signal?: AbortSignal;
 }
 
@@ -112,6 +117,8 @@ interface Step {
   bestArrow: { from: string; to: string } | null;
   bestSan: string | null;
   start: number; slideEnd: number; end: number;
+  sound: SoundKind;
+  mate: boolean;
 }
 
 function diff(before: Board, after: Board) {
@@ -137,12 +144,20 @@ function sanOf(fen: string, uci: string): string | null {
 
 const SHOW_BEST: ReadonlySet<MoveQuality> = new Set(['inaccuracy', 'mistake', 'miss', 'blunder']);
 
+/** Edit style: moves land on the beat. */
+export const BPM = 128;
+const BEAT = 60 / BPM;
+const BIG: ReadonlySet<MoveQuality> = new Set(['brilliant', 'great', 'blunder', 'miss', 'mistake']);
+
 function buildTimeline(a: AnalysisResult, opt: VideoOptions) {
   const fast = opt.speed === 'fast';
+  const edit = opt.style !== 'review';
   const SLIDE = fast ? 0.22 : 0.3, HOLD = fast ? 0.33 : 0.62, EXTRA = fast ? 0.7 : 1.1;
-  const INTRO = 1.6, OUTRO = 3.6;
+  const INTRO = edit ? 4 * BEAT : 1.6, OUTRO = edit ? 8 * BEAT : 3.6;
+  const ESLIDE = 0.14;
   const steps: Step[] = [];
   let t = INTRO;
+  let beat = 4;
   for (const m of a.moves) {
     const q = opt.qualityOf?.(m) ?? m.quality;
     const before = boardOf(m.fenBefore), after = boardOf(m.fenAfter);
@@ -154,16 +169,27 @@ function buildTimeline(a: AnalysisResult, opt: VideoOptions) {
     } catch { /* keep the diff */ }
     const best = m.evalBefore?.bestMove;
     const showBest = SHOW_BEST.has(q) && !!best && best.length >= 4 && best.slice(0, 4) !== from + to;
-    const hold = HOLD + (CC_NOTABLE.has(q) ? EXTRA : 0);
-    steps.push({
+    const mate = m.san.includes('#');
+    const common = {
       move: m, quality: q, before, after, slides, captured, from, to,
       bestArrow: showBest ? { from: best!.slice(0, 2), to: best!.slice(2, 4) } : null,
       bestSan: showBest ? sanOf(m.fenBefore, best!) : null,
-      start: t, slideEnd: t + SLIDE, end: t + SLIDE + hold,
-    });
+      sound: soundForMove(m.fenBefore, m.san), mate,
+    };
+    if (edit) {
+      // the piece lands exactly on the beat; big moments get a whole bar
+      const beats = mate || BIG.has(q) ? 4 : fast ? 1 : 2;
+      const land = beat * BEAT;
+      steps.push({ ...common, start: land - ESLIDE, slideEnd: land, end: (beat + beats) * BEAT - ESLIDE });
+      beat += beats;
+      t = beat * BEAT;
+      continue;
+    }
+    const hold = HOLD + (CC_NOTABLE.has(q) ? EXTRA : 0);
+    steps.push({ ...common, start: t, slideEnd: t + SLIDE, end: t + SLIDE + hold });
     t += SLIDE + hold;
   }
-  return { steps, introEnd: INTRO, outroStart: t, total: t + OUTRO };
+  return { steps, introEnd: INTRO, outroStart: t, total: t + OUTRO, edit };
 }
 
 /* ───────────────────────────── drawing ───────────────────────────── */
@@ -443,6 +469,364 @@ function drawFrame(ctx: CanvasRenderingContext2D, t: number, a: AnalysisResult, 
 
 /* ───────────────────────────── encoding ───────────────────────────── */
 
+/* ───────────────────────────── edit style ───────────────────────────── */
+// Black space, a tilted board that the camera swings around and punches into on every beat,
+// neon squares, shakes on captures, a flash on mate, big labels for the big moments.
+
+type TL = ReturnType<typeof buildTimeline>;
+const E_LIGHT = '#eeeeee', E_DARK = '#5a5a5a';
+const NEON_FROM = '#22e6ff', NEON_TO = '#b8ff3c', NEON_BAD = '#ff3b5c';
+const STARS = Array.from({ length: 90 }, (_, i) => {
+  const r = (n: number) => { const x = Math.sin(i * 127.1 + n * 311.7) * 43758.5453; return x - Math.floor(x); };
+  return { x: r(1) * W, y: r(2) * H, s: 0.6 + r(3) * 1.8, p: r(4) * 6.28, v: 4 + r(5) * 14 };
+});
+
+const easeOut = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : 1 - Math.pow(1 - x, 4));
+
+interface Cam { fx: number; fy: number; zoom: number; rot: number }
+
+/** Where the camera looks for step k (board space: 0..BOARD). */
+function camFor(tl: TL, k: number, white: boolean): Cam {
+  if (k < 0) return { fx: BOARD / 2, fy: BOARD / 2, zoom: 0.86, rot: 0 };
+  const st = tl.steps[k];
+  const sq = st.to ? sqXY(st.to, white) : { x: BOARD / 2 - SQ / 2, y: BOARD_Y + BOARD / 2 - SQ / 2 };
+  const tx = sq.x + SQ / 2, ty = sq.y - BOARD_Y + SQ / 2;
+  const big = st.mate || BIG.has(st.quality);
+  const pull = big ? 0.8 : 0.32;
+  const sign = k % 2 === 0 ? 1 : -1;
+  const rot = (sign * (5 + ((k * 37) % 9))) * (big ? 0.45 : 1) * (Math.PI / 180);
+  const zoom = big ? 1.85 : 0.98 + ((k * 13) % 4) * 0.05;
+  return { fx: BOARD / 2 + (tx - BOARD / 2) * pull, fy: BOARD / 2 + (ty - BOARD / 2) * pull, zoom, rot };
+}
+
+function lerpCam(a: Cam, b: Cam, p: number): Cam {
+  return { fx: a.fx + (b.fx - a.fx) * p, fy: a.fy + (b.fy - a.fy) * p, zoom: a.zoom + (b.zoom - a.zoom) * p, rot: a.rot + (b.rot - a.rot) * p };
+}
+
+function glowText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, color: string, scale = 1) {
+  ctx.save();
+  ctx.translate(x, y); ctx.scale(scale, scale);
+  ctx.font = `900 ${size}px system-ui, sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.shadowColor = color; ctx.shadowBlur = size * 0.6;
+  ctx.fillStyle = color; ctx.fillText(text, 0, 0);
+  ctx.shadowBlur = size * 0.2;
+  ctx.fillStyle = '#ffffff'; ctx.globalAlpha = 0.85; ctx.fillText(text, 0, 0);
+  ctx.restore();
+}
+
+const LABEL: Partial<Record<MoveQuality, [string, string]>> = {
+  brilliant: ['BRILLIANT!!', '#1fe0d4'],
+  great: ['GREAT MOVE!', '#5aa9ff'],
+  blunder: ['BLUNDER??', '#ff3b5c'],
+  mistake: ['MISTAKE?', '#ff9a3c'],
+  miss: ['MISSED WIN', '#ff6b55'],
+};
+
+function drawEditFrame(ctx: CanvasRenderingContext2D, t: number, a: AnalysisResult, tl: TL, assets: Assets, opt: VideoOptions) {
+  const white = opt.orientation === 'white';
+  const g = a.game as any;
+  const nameOf = (c: 'w' | 'b') => (c === 'w' ? g.white : g.black) || (c === 'w' ? 'White' : 'Black');
+
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  for (const s of STARS) {
+    const y = (s.y + t * s.v) % H;
+    ctx.globalAlpha = 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(t * 2 + s.p));
+    ctx.fillStyle = '#fff'; ctx.fillRect(s.x, y, s.s, s.s);
+  }
+  ctx.globalAlpha = 1;
+
+  let k = -1;
+  for (let i = 0; i < tl.steps.length; i++) { if (tl.steps[i].start <= t) k = i; else break; }
+  const step = k >= 0 ? tl.steps[k] : null;
+  const p = step ? ease((t - step.start) / (step.slideEnd - step.start)) : 1;
+  const sliding = !!step && t < step.slideEnd;
+  const since = step ? t - step.slideEnd : -1; // time since the piece landed
+
+  // camera: swing from the previous shot to this one, punch on the beat, drift on big moments
+  let cam: Cam;
+  if (!step) {
+    const q = easeOut(t / tl.introEnd);
+    cam = lerpCam({ fx: BOARD / 2, fy: BOARD / 2, zoom: 1.9, rot: -0.5 }, camFor(tl, -1, white), q);
+  } else {
+    const swing = easeOut((t - step.start) / 0.32);
+    cam = lerpCam(camFor(tl, k - 1, white), camFor(tl, k, white), swing);
+    if (since > 0) cam.zoom *= 1 + 0.07 * Math.exp(-since * 9);
+    if ((step.mate || BIG.has(step.quality)) && since > 0) { cam.zoom *= 1 + Math.min(since, 2) * 0.05; cam.rot += since * 0.03; }
+  }
+  if (t >= tl.outroStart) {
+    const q = easeOut((t - tl.outroStart) / 1.2);
+    cam = lerpCam(cam, { fx: BOARD / 2, fy: BOARD / 2, zoom: 0.7, rot: 0.12 }, q);
+  }
+  // shake on captures, checks and mate
+  let sx = 0, sy = 0;
+  if (step && since > 0 && (step.sound === 'capture' || step.sound === 'check' || step.mate || step.quality === 'blunder')) {
+    const amp = (step.mate ? 26 : step.quality === 'blunder' ? 20 : 12) * Math.exp(-since * 8);
+    sx = Math.sin(t * 93) * amp; sy = Math.cos(t * 71) * amp;
+  }
+
+  ctx.save();
+  ctx.translate(W / 2 + sx, H / 2 - 20 + sy);
+  ctx.rotate(cam.rot);
+  ctx.scale(cam.zoom, cam.zoom);
+  ctx.translate(-cam.fx, -cam.fy - BOARD_Y);
+
+  // board with a soft glow around it
+  ctx.save();
+  ctx.shadowColor = 'rgba(120,200,255,.35)'; ctx.shadowBlur = 60;
+  ctx.fillStyle = E_DARK; ctx.fillRect(0, BOARD_Y, BOARD, BOARD);
+  ctx.restore();
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    ctx.fillStyle = (r + c) % 2 === 0 ? E_LIGHT : E_DARK;
+    ctx.fillRect(c * SQ, BOARD_Y + r * SQ, SQ, SQ);
+  }
+
+  // neon squares
+  const glowSq = (sq: string, color: string, alpha: number) => {
+    const s = sqXY(sq, white);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.shadowColor = color; ctx.shadowBlur = 45;
+    ctx.fillStyle = color; ctx.fillRect(s.x, s.y, SQ, SQ);
+    ctx.restore();
+  };
+  if (step) {
+    const bad = step.quality === 'blunder' || step.quality === 'mistake' || step.quality === 'miss';
+    if (step.from) glowSq(step.from, NEON_FROM, 0.55);
+    if (step.to) glowSq(step.to, bad ? NEON_BAD : step.quality === 'brilliant' ? '#1fe0d4' : NEON_TO, sliding ? 0.45 : 0.75);
+    // king in check / mated
+    if (!sliding && (step.sound === 'check' || step.mate)) {
+      const kingColor = step.move.color === 'w' ? 'bk' : 'wk';
+      for (const [sq, pc] of step.after) if (pc === kingColor) glowSq(sq, NEON_BAD, step.mate ? 0.6 + 0.3 * Math.sin(t * 10) : 0.55);
+    }
+  }
+
+  // pieces
+  const draw = (piece: string, x: number, y: number, alpha = 1, scale = 1) => {
+    const img = assets.pieces[piece];
+    if (!img) return;
+    ctx.globalAlpha = alpha;
+    const d = SQ * scale, o = (SQ - d) / 2;
+    ctx.drawImage(img, x + o, y + o, d, d);
+    ctx.globalAlpha = 1;
+  };
+  if (!step) {
+    for (const [sq, pc] of boardOf(a.moves[0]?.fenBefore ?? new Chess().fen())) { const s = sqXY(sq, white); draw(pc, s.x, s.y); }
+  } else if (sliding) {
+    const moving = new Set(step.slides.map((s) => s.from));
+    const capturedSq = new Set(step.captured.map((c) => c.sq));
+    for (const [sq, pc] of step.before) {
+      if (moving.has(sq)) continue;
+      const s = sqXY(sq, white);
+      draw(pc, s.x, s.y, capturedSq.has(sq) ? 1 - p * 0.5 : 1);
+    }
+    for (const sl of step.slides) {
+      const a1 = sqXY(sl.from, white), b1 = sqXY(sl.to, white);
+      const piece = p < 0.9 ? step.before.get(sl.from) ?? sl.piece : sl.piece;
+      // the piece lifts a little in the middle of its jump
+      draw(piece, a1.x + (b1.x - a1.x) * p, a1.y + (b1.y - a1.y) * p, 1, 1 + Math.sin(p * Math.PI) * 0.22);
+    }
+  } else {
+    for (const [sq, pc] of step.after) {
+      const s = sqXY(sq, white);
+      const landed = sq === step.to ? 1 + 0.18 * Math.exp(-since * 14) : 1;
+      draw(pc, s.x, s.y, 1, landed);
+    }
+    // capture burst: a ring that flies out of the square
+    if (step.sound === 'capture' || step.mate) {
+      const s = sqXY(step.to, white);
+      const q = Math.min(1, since / 0.35);
+      if (q < 1) {
+        ctx.save();
+        ctx.globalAlpha = 1 - q;
+        ctx.strokeStyle = step.mate ? NEON_BAD : '#ffffff'; ctx.lineWidth = 6 * (1 - q) + 1;
+        ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 20;
+        ctx.beginPath(); ctx.arc(s.x + SQ / 2, s.y + SQ / 2, SQ * (0.4 + q * 1.1), 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
+    }
+    if (step.bestArrow && BIG.has(step.quality) && since > 0.5) drawArrow(ctx, step.bestArrow.from, step.bestArrow.to, white, '#b8ff3c', 0.75 * Math.min(1, (since - 0.5) / 0.2));
+    // badge on the piece
+    if (step.to && step.quality !== 'book') {
+      const s = sqXY(step.to, white);
+      const pop = Math.min(1, since / 0.12);
+      drawBadge(ctx, assets, step.quality, Math.min(BOARD - 20, s.x + SQ - 8), Math.max(BOARD_Y + 20, s.y + 8), 20 * (0.5 + 0.5 * pop));
+    }
+  }
+  ctx.restore();
+
+  // flashes
+  if (step && since >= 0 && since < 0.25 && (step.mate || step.quality === 'brilliant')) {
+    ctx.fillStyle = step.mate ? `rgba(255,255,255,${0.75 * (1 - since / 0.25)})` : `rgba(31,224,212,${0.35 * (1 - since / 0.25)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+  // vignette
+  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.25, W / 2, H / 2, H * 0.75);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.75)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+
+  // intro: names, then 3 · 2 · 1 on the beats
+  if (!step && t < tl.introEnd) {
+    const b = Math.floor(t / BEAT), f = t / BEAT - b;
+    glowText(ctx, fitTextAt(ctx, `${nameOf('w')}  vs  ${nameOf('b')}`, 52, W - 60), W / 2, 210, 52, '#3ee8a8');
+    if (b >= 1) glowText(ctx, String(4 - b), W / 2, H - 230, 130, '#ffffff', 1 + 0.4 * Math.exp(-f * 8));
+  }
+
+  // big label for the big moments
+  if (step && since >= 0 && t < tl.outroStart) {
+    const lab = step.mate ? ['CHECKMATE', '#ff3b5c'] as [string, string] : LABEL[step.quality];
+    if (lab && (step.mate || BIG.has(step.quality))) {
+      const pop = 1 + 0.6 * Math.exp(-since * 10);
+      glowText(ctx, lab[0], W / 2, 200, step.mate ? 84 : 74, lab[1], pop);
+      if (step.bestSan) glowText(ctx, `best was ${step.bestSan}`, W / 2, 285, 34, '#b8ff3c');
+    }
+  }
+
+  // the move, small, at the bottom
+  if (step && t < tl.outroStart) {
+    const m = step.move;
+    const txt = `${Math.floor(m.index / 2) + 1}.${m.color === 'b' ? '..' : ''} ${m.san}`;
+    ctx.save();
+    ctx.font = '800 40px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 12;
+    ctx.fillStyle = '#ffffff'; ctx.fillText(txt, W / 2, H - 150);
+    ctx.restore();
+  }
+
+  // outro: result card
+  if (t >= tl.outroStart) {
+    const f = easeOut((t - tl.outroStart) / 0.6);
+    ctx.fillStyle = `rgba(0,0,0,${0.82 * f})`; ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = f;
+    const res = String(g.result || '*');
+    const verdict = res === '1-0' ? `${nameOf('w')} wins` : res === '0-1' ? `${nameOf('b')} wins` : res === '1/2-1/2' ? 'Draw' : 'Game over';
+    if (res !== '*') glowText(ctx, res.replace('1/2-1/2', '½-½'), W / 2, 380, 120, '#ffffff', 1 + 0.3 * Math.exp(-(t - tl.outroStart) * 6));
+    glowText(ctx, fitTextAt(ctx, verdict, 54, W - 60), W / 2, 500, 54, '#3ee8a8');
+    ctx.font = '700 26px system-ui, sans-serif'; ctx.fillStyle = '#9fb3ab'; ctx.textAlign = 'center';
+    ctx.fillText('ACCURACY', W / 2, 640);
+    glowText(ctx, opt.accuracy.white.toFixed(1), W / 2 - 160, 720, 66, '#ffffff');
+    glowText(ctx, opt.accuracy.black.toFixed(1), W / 2 + 160, 720, 66, '#9a9a9a');
+    ctx.font = '600 26px system-ui, sans-serif'; ctx.fillStyle = '#cfd8d4';
+    ctx.fillText(fitText(ctx, nameOf('w'), 260), W / 2 - 160, 780);
+    ctx.fillText(fitText(ctx, nameOf('b'), 260), W / 2 + 160, 780);
+    glowText(ctx, 'ChessLens', W / 2, H - 170, 56, '#3ee8a8');
+    ctx.globalAlpha = 1;
+  }
+}
+
+function fitTextAt(ctx: CanvasRenderingContext2D, text: string, size: number, max: number): string {
+  ctx.font = `900 ${size}px system-ui, sans-serif`;
+  return fitText(ctx, text, max);
+}
+
+/* ───────────────────────────── soundtrack ───────────────────────────── */
+
+const SR = 48000;
+
+/** Phonk-style beat at BPM (kick, clap, hats, 808, cowbell) + the move sounds. Returns the mixed audio. */
+async function renderSoundtrack(tl: TL, music: boolean): Promise<AudioBuffer | null> {
+  const OAC = (globalThis as any).OfflineAudioContext || (globalThis as any).webkitOfflineAudioContext;
+  if (!OAC) return null;
+  const len = Math.ceil(tl.total * SR);
+  const ctx: OfflineAudioContext = new OAC(2, len, SR);
+  const master = ctx.createDynamicsCompressor();
+  master.threshold.value = -12; master.ratio.value = 4;
+  const out = ctx.createGain(); out.gain.value = 0.85;
+  master.connect(out).connect(ctx.destination);
+
+  const mateStep = tl.steps.find((s) => s.mate);
+  const musicEnd = mateStep ? mateStep.slideEnd - BEAT : tl.total - BEAT * 2;
+  if (music && tl.edit) {
+    const bus = ctx.createGain();
+    bus.gain.value = 0.55;
+    bus.connect(master);
+    const drop = tl.steps[0]?.slideEnd ?? tl.introEnd;
+    const n = noiseBuf(ctx);
+    const hit = (t: number, f0: number, f1: number, dur: number, gain: number, type: OscillatorType = 'sine', dist = false) => {
+      const o = ctx.createOscillator(); o.type = type;
+      o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.6);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      if (dist) { const ws = ctx.createWaveShaper(); ws.curve = distCurve(); o.connect(ws).connect(g); } else o.connect(g);
+      g.connect(bus); o.start(t); o.stop(t + dur + 0.02);
+    };
+    const nz = (t: number, type: BiquadFilterType, freq: number, dur: number, gain: number) => {
+      const src = ctx.createBufferSource(); src.buffer = n;
+      const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+      const g = ctx.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(f).connect(g).connect(bus); src.start(t, (t * 7.3) % 1); src.stop(t + dur + 0.02);
+    };
+    const bell = (t: number, freq: number) => {
+      for (const [mul, gn] of [[1, 0.09], [1.48, 0.06]] as const) {
+        const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = freq * mul;
+        const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq * 1.2; f.Q.value = 3;
+        const g = ctx.createGain(); g.gain.setValueAtTime(gn, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+        o.connect(f).connect(g).connect(bus); o.start(t); o.stop(t + 0.25);
+      }
+    };
+    const S16 = BEAT / 4;
+    const KICK = [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1];
+    const BASS = [55, 55, 43.65, 49]; // A, A, F, G (one per bar)
+    const NOTE = (m: number) => 440 * Math.pow(2, m / 12);
+    const MEL = [12, null, 15, null, 12, 7, null, 10, 12, null, 15, 17, 15, null, 12, 10] as (number | null)[];
+    const total16 = Math.floor(musicEnd / S16);
+    for (let i = 0; i < total16; i++) {
+      const t = i * S16, pos = i % 16, bar = Math.floor(i / 16);
+      if (t < drop - 0.001) {
+        // intro: ticking hats and a riser
+        if (pos % 2 === 0) nz(t, 'highpass', 8000, 0.04, 0.12 + 0.3 * (t / drop));
+        continue;
+      }
+      if (KICK[pos]) hit(t, 160, 42, 0.42, 0.9);
+      if (pos === 4 || pos === 12) { nz(t, 'bandpass', 1500, 0.18, 0.55); nz(t + 0.012, 'highpass', 3000, 0.12, 0.25); }
+      nz(t, 'highpass', 7500, pos % 4 === 2 ? 0.12 : 0.035, pos % 2 ? 0.12 : 0.2);
+      if (pos === 0 || pos === 8) hit(t, BASS[bar % 4] * 2, BASS[bar % 4], BEAT * 1.9, 0.5, 'sine', true);
+      const mel = MEL[pos];
+      if (mel != null && bar % 2 === 1) bell(t, NOTE(mel));
+      else if (mel != null && pos % 4 === 0) bell(t, NOTE(mel - 12) * 2);
+    }
+    // crash on the drop
+    nz(drop, 'highpass', 4000, 1.6, 0.35);
+  }
+
+  // move sounds, right when each piece lands
+  for (const s of tl.steps) {
+    scheduleSound(ctx, master, s.sound, s.slideEnd, 1);
+    if (s.quality === 'brilliant') scheduleSound(ctx, master, 'brilliant', s.slideEnd + 0.08, 0.8);
+    if (s.quality === 'blunder') scheduleSound(ctx, master, 'blunder', s.slideEnd + 0.12, 0.7);
+  }
+  return ctx.startRendering();
+}
+
+let noiseB: AudioBuffer | null = null;
+function noiseBuf(ctx: BaseAudioContext): AudioBuffer {
+  if (noiseB && noiseB.sampleRate === ctx.sampleRate) return noiseB;
+  const b = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return (noiseB = b);
+}
+
+let distC: Float32Array | null = null;
+function distCurve(): Float32Array {
+  if (distC) return distC;
+  const c = new Float32Array(1024);
+  for (let i = 0; i < c.length; i++) { const x = (i / 512) - 1; c[i] = Math.tanh(x * 3.5); }
+  return (distC = c);
+}
+
+async function pickAudioCodec(): Promise<{ codec: string; muxer: 'aac' | 'opus' } | null> {
+  const AE = (globalThis as any).AudioEncoder;
+  if (!AE || !(globalThis as any).AudioData) return null;
+  for (const c of [{ codec: 'mp4a.40.2', muxer: 'aac' as const }, { codec: 'opus', muxer: 'opus' as const }]) {
+    try {
+      const r = await AE.isConfigSupported({ codec: c.codec, sampleRate: SR, numberOfChannels: 2, bitrate: 160_000 });
+      if (r?.supported) return c;
+    } catch { /* next */ }
+  }
+  return null;
+}
+
 const abortErr = () => new DOMException('Cancelled', 'AbortError');
 
 async function pickCodec(): Promise<{ codec: string; muxer: 'avc' | 'vp9' } | null> {
@@ -474,26 +858,70 @@ export async function renderGameVideo(a: AnalysisResult, opt: VideoOptions, onPr
   const ctx = canvas.getContext('2d')!;
   const frames = Math.ceil(tl.total * FPS);
 
+  // edit style: the last frame is blended over the new one while the camera swings (motion blur)
+  const prev = document.createElement('canvas');
+  prev.width = W; prev.height = H;
+  const pctx = prev.getContext('2d')!;
+  const paint = (t: number, first: boolean) => {
+    if (!tl.edit) { drawFrame(ctx, t, a, tl, assets, opt); return; }
+    drawEditFrame(ctx, t, a, tl, assets, opt);
+    const st = tl.steps.find((s) => s.start <= t && t < s.start + 0.3);
+    const blur = first ? 0 : st ? 0.5 * (1 - (t - st.start) / 0.3) : 0;
+    if (blur > 0.02) { ctx.globalAlpha = blur; ctx.drawImage(prev, 0, 0); ctx.globalAlpha = 1; }
+    pctx.drawImage(canvas, 0, 0);
+  };
+
+  onProgress?.(0.01);
+  let audio: AudioBuffer | null = null;
+  try { audio = await renderSoundtrack(tl, opt.music !== false); } catch { audio = null; }
+
   const codec = await pickCodec();
   if (codec) {
+    const acodec = audio ? await pickAudioCodec() : null;
     const target = new ArrayBufferTarget();
-    const muxer = new Muxer({ target, video: { codec: codec.muxer, width: W, height: H, frameRate: FPS }, fastStart: 'in-memory' });
+    const muxer = new Muxer({
+      target,
+      video: { codec: codec.muxer, width: W, height: H, frameRate: FPS },
+      ...(acodec && audio ? { audio: { codec: acodec.muxer, numberOfChannels: 2, sampleRate: SR } } : {}),
+      fastStart: 'in-memory',
+      firstTimestampBehavior: 'offset',
+    });
     let failure: any = null;
+
+    // sound first (fast), then the pictures
+    if (acodec && audio) {
+      const AE = (globalThis as any).AudioEncoder, AD = (globalThis as any).AudioData;
+      const aenc = new AE({ output: (chunk: any, meta: any) => muxer.addAudioChunk(chunk, meta), error: (e: any) => { failure = e; } });
+      aenc.configure({ codec: acodec.codec, sampleRate: SR, numberOfChannels: 2, bitrate: 160_000 });
+      const L = audio.getChannelData(0), R = audio.numberOfChannels > 1 ? audio.getChannelData(1) : L;
+      const N = 4800;
+      for (let i = 0; i < L.length; i += N) {
+        const n = Math.min(N, L.length - i);
+        const data = new Float32Array(n * 2);
+        data.set(L.subarray(i, i + n), 0); data.set(R.subarray(i, i + n), n);
+        const ad = new AD({ format: 'f32-planar', sampleRate: SR, numberOfFrames: n, numberOfChannels: 2, timestamp: Math.round((i / SR) * 1e6), data });
+        aenc.encode(ad); ad.close();
+        if (aenc.encodeQueueSize > 20) await new Promise((r) => setTimeout(r, 2));
+      }
+      await aenc.flush(); aenc.close();
+      if (failure) failure = null; // no sound is better than no video
+    }
+
     const VE = (globalThis as any).VideoEncoder;
     const enc = new VE({
       output: (chunk: any, meta: any) => muxer.addVideoChunk(chunk, meta),
       error: (e: any) => { failure = e; },
     });
-    enc.configure({ codec: codec.codec, width: W, height: H, bitrate: 3_500_000, framerate: FPS, ...(codec.muxer === 'avc' ? { avc: { format: 'avc' } } : {}) });
+    enc.configure({ codec: codec.codec, width: W, height: H, bitrate: 4_000_000, framerate: FPS, ...(codec.muxer === 'avc' ? { avc: { format: 'avc' } } : {}) });
     for (let i = 0; i < frames; i++) {
       if (opt.signal?.aborted) { try { enc.close(); } catch { /* */ } throw abortErr(); }
       if (failure) throw failure;
-      drawFrame(ctx, i / FPS, a, tl, assets, opt);
+      paint(i / FPS, i === 0);
       const vf = new (globalThis as any).VideoFrame(canvas, { timestamp: Math.round((i * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
       enc.encode(vf, { keyFrame: i % (FPS * 2) === 0 });
       vf.close();
       while (enc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 4));
-      if (i % 10 === 0) { onProgress?.(i / frames); await new Promise((r) => setTimeout(r, 0)); }
+      if (i % 10 === 0) { onProgress?.(0.02 + 0.98 * (i / frames)); await new Promise((r) => setTimeout(r, 0)); }
     }
     await enc.flush();
     if (failure) throw failure;
@@ -503,29 +931,40 @@ export async function renderGameVideo(a: AnalysisResult, opt: VideoOptions, onPr
     return { blob: new Blob([target.buffer], { type: 'video/mp4' }), mime: 'video/mp4', ext: 'mp4', seconds: tl.total };
   }
 
-  // Fallback: record the canvas in real time.
+  // Fallback: record the canvas (and the soundtrack) in real time.
   const MR = (globalThis as any).MediaRecorder;
   if (!MR || !(canvas as any).captureStream) throw new Error('This phone cannot make videos (no video encoder).');
-  const mime = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find((m) => MR.isTypeSupported?.(m)) || 'video/webm';
-  const stream = (canvas as any).captureStream(FPS);
-  const rec = new MR(stream, { mimeType: mime, videoBitsPerSecond: 3_500_000 });
+  const mime = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => MR.isTypeSupported?.(m)) || 'video/webm';
+  const stream: MediaStream = (canvas as any).captureStream(FPS);
+  let actx: AudioContext | null = null;
+  let src: AudioBufferSourceNode | null = null;
+  if (audio) {
+    try {
+      actx = new AudioContext({ sampleRate: SR });
+      const dest = actx.createMediaStreamDestination();
+      src = actx.createBufferSource(); src.buffer = audio; src.connect(dest);
+      dest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
+    } catch { actx = null; src = null; }
+  }
+  const rec = new MR(stream, { mimeType: mime, videoBitsPerSecond: 4_000_000 });
   const parts: Blob[] = [];
   rec.ondataavailable = (e: any) => { if (e.data?.size) parts.push(e.data); };
   const stopped = new Promise<void>((r) => { rec.onstop = () => r(); });
-  drawFrame(ctx, 0, a, tl, assets, opt);
+  paint(0, true);
   rec.start(500);
+  src?.start();
   const t0 = performance.now();
   await new Promise<void>((resolve, reject) => {
     const tick = () => {
       if (opt.signal?.aborted) { try { rec.stop(); } catch { /* */ } reject(abortErr()); return; }
       const t = (performance.now() - t0) / 1000;
-      drawFrame(ctx, Math.min(t, tl.total), a, tl, assets, opt);
+      paint(Math.min(t, tl.total), false);
       onProgress?.(Math.min(1, t / tl.total));
       if (t >= tl.total) { resolve(); return; }
       setTimeout(tick, 1000 / FPS);
     };
     tick();
-  });
+  }).finally(() => { try { src?.stop(); } catch { /* */ } void actx?.close(); });
   rec.stop();
   await stopped;
   stream.getTracks().forEach((tr: MediaStreamTrack) => tr.stop());
