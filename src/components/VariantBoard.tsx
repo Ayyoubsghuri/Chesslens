@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Chess } from 'chess.js';
 import { noteMatePosition } from '@/native';
+import { soundForPositions } from '@/lib/sounds';
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
 import type { Key } from '@lichess-org/chessground/types';
@@ -63,6 +64,13 @@ export function VariantBoard({ fen, orientation, turn, movable, dests, lastMove,
     });
     api.current?.setAutoShapes(shapes);
   }, [fen, orientation, turn, movable, dests, lastMove, shapes, marks]);
+
+  // Move / capture / check / checkmate sounds.
+  const soundPrev = useRef<string | null>(null);
+  useEffect(() => {
+    soundForPositions(soundPrev.current, fen);
+    soundPrev.current = fen;
+  }, [fen]);
 
   // Checkmate (normal rules) or a king that was just taken (Secret Drawbacks): the app buzzes, once, when it happens.
   useEffect(() => {

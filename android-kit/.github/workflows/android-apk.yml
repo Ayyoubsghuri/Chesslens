@@ -209,8 +209,26 @@ jobs:
       # Every build is signed with the SAME key (android-kit/signing), so a new release installs over the old one
       # and keeps your saved games. (The runner would otherwise make a new random key each time, and Android
       # refuses an update signed with a different key.) It is a debug key, not a Play Store key.
+      # Gradle is told the key's path directly: copying it to ~/.android was not enough on the build machines
+      # (Gradle made a new random key there every build).
       - name: Use the app's fixed signing key
-        run: mkdir -p ~/.android && cp android-kit/signing/chesslens-debug.keystore ~/.android/debug.keystore
+        run: |
+          mkdir -p ~/.android && cp android-kit/signing/chesslens-debug.keystore ~/.android/debug.keystore
+          python3 - <<'PY'
+          import os
+          p = 'android/app/build.gradle'
+          s = open(p, encoding='utf-8').read()
+          ks = os.path.abspath('android-kit/signing/chesslens-debug.keystore')
+          block = ('\n    signingConfigs {\n        debug {\n'
+                   f'            storeFile file("{ks}")\n'
+                   "            storePassword 'android'\n            keyAlias 'androiddebugkey'\n            keyPassword 'android'\n"
+                   '        }\n    }\n')
+          if 'chesslens-debug.keystore' not in s:
+              i = s.index('android {') + len('android {')
+              s = s[:i] + block + s[i:]
+              open(p, 'w', encoding='utf-8').write(s)
+          print('signing config set:', 'chesslens-debug.keystore' in s)
+          PY
 
       # Version shown in Android's app info: 1.<build number>
       - name: Set the app version
@@ -223,6 +241,14 @@ jobs:
       - name: Build debug APK
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug
+      # Stop here if the APK is not signed with the fixed key (it would not install over the old app).
+      - name: Check the signing key
+        run: |
+          SIGNER=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)apksigner
+          GOT=$($SIGNER verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk | grep -m1 'SHA-256 digest' | awk '{print $NF}')
+          WANT=$(keytool -list -v -keystore android-kit/signing/chesslens-debug.keystore -storepass android -alias androiddebugkey | grep -m1 'SHA256:' | awk '{print $NF}' | tr -d ':' | tr 'A-F' 'a-f')
+          echo "apk: $GOT"; echo "key: $WANT"
+          [ "$GOT" = "$WANT" ] || { echo "APK is not signed with the fixed key"; exit 1; }
       - name: Name the APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk ChessLens-1.${{ github.run_number }}.apk
       - uses: actions/upload-artifact@v4
@@ -241,7 +267,7 @@ jobs:
             --title "ChessLens for Android 1.${{ github.run_number }}" \
             --notes "Android app (own design: dark, mint green, lime). Download ChessLens-1.${{ github.run_number }}.apk below and open it on your phone (allow installing from this source if asked).
 
-          From this version on, every release is signed with the same key, so new versions install over the old one and keep your games. If an older ChessLens is already installed and Android says the app can't be installed, uninstall the old one once.
+          From this version on, every release is signed with the same key, so new versions install over the old one and keep your games. If Android says the app can't be installed (versions 1.28 and older were signed with a different key), uninstall the old one once; after that every update installs over it.
 
           Built from ${{ github.ref_name }} @ ${{ github.sha }}."
 

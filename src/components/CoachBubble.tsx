@@ -296,7 +296,7 @@ export function CoachBubble({ san, quality, color, evalText, moveKey, compact, f
       />
 
       <div
-        className={`relative flex-1 min-w-0 mb-3 ml-2 flex items-center gap-3 rounded-2xl bg-[#f5ecd9] px-3.5 ${isNeon ? 'py-2 min-h-[3.25rem]' : 'py-3 h-[3.25rem] sm:h-[3.75rem] lg:h-[5.5rem] lg:py-2'}`}
+        className={`relative flex-1 min-w-0 mb-3 ml-2 flex items-center gap-3 rounded-2xl bg-[#f5ecd9] px-3.5 ${isNeon ? 'py-2 h-[3.5rem] overflow-hidden' : 'py-3 h-[3.25rem] sm:h-[3.75rem] lg:h-[5.5rem] lg:py-2'}`}
         style={{ color: '#1a2a24' }}
         role="status"
         aria-live="polite"
@@ -313,8 +313,8 @@ export function CoachBubble({ san, quality, color, evalText, moveKey, compact, f
         <span
           key={lang}
           className={isNeon
-            // the app: plain bold sans-serif, up to two lines instead of cutting the sentence off
-            ? `flex-1 min-w-0 text-left coach-swap line-clamp-2 leading-tight ${lang === 'ar' && !fork ? 'text-[15px]' : 'text-[15px] font-extrabold tracking-tight'}`
+            // the app: plain bold sans-serif, up to two lines in a bubble of fixed height (English or Darija, it never moves the page)
+            ? `flex-1 min-w-0 text-left coach-swap line-clamp-2 text-[15px] leading-[1.25] ${lang === 'ar' && !fork ? '' : 'font-extrabold tracking-tight'}`
             : `flex-1 min-w-0 font-extrabold leading-none text-left coach-swap whitespace-nowrap overflow-hidden text-ellipsis lg:whitespace-normal lg:text-clip lg:break-words ${lang === 'ar' && !fork ? 'lg:leading-snug text-base lg:text-sm' : `lg:leading-tight lg:text-lg ${compact ? 'text-xl' : 'text-2xl'}`}`}
           dir={lang === 'ar' && !fork ? 'rtl' : 'ltr'}
           lang={lang === 'ar' && !fork ? 'ar' : 'en'}

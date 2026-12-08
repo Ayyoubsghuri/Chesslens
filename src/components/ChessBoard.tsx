@@ -1,4 +1,5 @@
 import { noteMatePosition } from '@/native';
+import { soundForPositions } from '@/lib/sounds';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
@@ -158,6 +159,12 @@ export function ChessBoard({
   // (only mates are reported here: the end-of-game wrapper briefly holds the position before the mate, which must not
   // count as "left the mate"; GameEndBoard reports the real position itself)
   useEffect(() => { if (gameState.isCheckmate) noteMatePosition(fen.split(' ')[0], true); }, [fen, gameState.isCheckmate]);
+  // Move / capture / castle / check / checkmate sounds as the position changes.
+  const soundPrev = useRef<string | null>(null);
+  useEffect(() => {
+    soundForPositions(soundPrev.current, fen);
+    soundPrev.current = fen;
+  }, [fen]);
 
   const mateClass = gameState.isCheckmate
     ? ` cb-mate-wave`
