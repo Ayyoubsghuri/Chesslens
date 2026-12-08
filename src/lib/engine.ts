@@ -46,7 +46,7 @@ export interface EngineEvalMulti extends EngineEval {
 }
 
 /** One line of a MultiPV search: the move that starts it and its score. */
-export interface EngineLine { uci: string; evaluation: number | null; mate: number | null }
+export interface EngineLine { uci: string; evaluation: number | null; mate: number | null; /** the whole line (UCI moves) */ pv?: string }
 
 /* ───────────────────────── Terminal positions + cache ───────────────────── */
 
@@ -281,6 +281,7 @@ class EngineWorker {
           if (multiPv > 2 && pvFirst && (mateMatch || cpMatch) && !/\b(lowerbound|upperbound)\b/.test(line)) {
             lines.set(pvIdx, {
               uci: pvFirst[1],
+              pv: line.match(/\bpv (.+)$/)?.[1].trim(),
               evaluation: mateMatch ? null : (Number(cpMatch![1]) / 100) * sideToMoveSign,
               mate: mateMatch ? Number(mateMatch[1]) * sideToMoveSign : null,
             });

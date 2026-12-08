@@ -112,3 +112,54 @@ export function noteMatePosition(placement: string, isMate: boolean) {
   lastMate = placement;
   hapticCheckmate();
 }
+
+/* ───────────── saving / sharing a file (game videos) ───────────── */
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(',')[1] ?? '');
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+export interface SavedFile { where: string; uri: string | null }
+
+/**
+ * App: writes the file to the phone — Movies/ChessLens (shows in the gallery), else Documents/ChessLens,
+ * else the app's cache — and returns where it went. Browser: downloads it.
+ */
+export async function saveFile(blob: Blob, name: string): Promise<SavedFile> {
+  const fs = plugin('Filesystem');
+  if (!fs) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    return { where: 'Downloads', uri: null };
+  }
+  const data = await blobToBase64(blob);
+  const spots: [string, string, string][] = [
+    ['EXTERNAL_STORAGE', `Movies/ChessLens/${name}`, 'Gallery · Movies/ChessLens'],
+    ['DOCUMENTS', `ChessLens/${name}`, 'Documents/ChessLens'],
+    ['CACHE', name, 'the app (use Share to keep it)'],
+  ];
+  let lastErr: unknown = null;
+  for (const [directory, path, where] of spots) {
+    try {
+      const r = await fs.writeFile({ path, data, directory, recursive: true });
+      return { where, uri: r?.uri ?? null };
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Could not save the file.');
+}
+
+/** App: opens Android's share sheet for a saved file (WhatsApp, Instagram, Drive...). */
+export async function shareFile(uri: string, title: string): Promise<boolean> {
+  const share = plugin('Share');
+  if (!share) return false;
+  try { await share.share({ title, dialogTitle: title, files: [uri] }); return true; } catch {
+    try { await share.share({ title, dialogTitle: title, url: uri }); return true; } catch { return false; }
+  }
+}

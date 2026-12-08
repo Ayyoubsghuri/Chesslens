@@ -23,6 +23,11 @@ import { GameCoach, CoachModeTabs, type CoachMode } from '@/components/GameCoach
 import { getGameOutcome } from '@/lib/outcome';
 import { sceneSquares, sceneLines, type SceneLine, type ExplainInput, type Scene, type SceneArrow, type SceneEval } from '@/lib/coach-explain';
 import type { AnalysisResult, AnalyzedMove, MoveQuality, PieceColor } from '@/lib/types';
+import { isNeon } from '@/skin';
+import { CcBadge, CC_NOTABLE } from '@/components/CcBadge';
+import { EngineLines } from '@/components/EngineLines';
+import { GameVideoSheet } from '@/components/GameVideo';
+import { Film } from 'lucide-react';
 import {
   ChevronLeft, ChevronRight, AlertTriangle, Target, TrendingUp, Award,
   CheckCircle2, ThumbsUp, Minus, BookOpen, AlertCircle, XCircle, RotateCcw,
@@ -599,6 +604,7 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
   const coachCardRef = useRef<HTMLDivElement>(null);
   const moves = analysis.moves;
   const move = moves[currentIndex] || null;
+  const [videoOpen, setVideoOpen] = useState(false);
   const displayQuality: MoveQuality | null = move ? correctedQuality(move) : null;
 
   // Who the user is: saved username, matched against the two players of this game.
@@ -1689,7 +1695,7 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
                     </div>
                   )}
                   <div className="p-3">
-                    <MoveList moves={moves} currentIndex={currentIndex} onSelect={onIndexChange} />
+                    <MoveList moves={moves} currentIndex={currentIndex} onSelect={onIndexChange} qualityOf={correctedQuality} />
                   </div>
                 </>
               )}
@@ -1838,6 +1844,15 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
   );
   const optionsSheet = (
     <>
+      {videoOpen && (
+        <GameVideoSheet
+          analysis={analysis}
+          orientation={orientation}
+          accuracy={{ white: whiteAccuracy, black: blackAccuracy }}
+          qualityOf={correctedQuality}
+          onClose={() => setVideoOpen(false)}
+        />
+      )}
       {optionsOpen && (
         <div className="fixed inset-0 z-[60] flex items-end bg-black/60 backdrop-blur-sm animate-fade-in sm:hidden" onClick={() => setOptionsOpen(false)}>
           <div className="card w-full rounded-b-none rounded-t-3xl sheet-up pb-[calc(env(safe-area-inset-bottom)+1rem)]" onClick={(e) => e.stopPropagation()}>
@@ -1849,6 +1864,7 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
               <SheetTile icon={GraduationCap} label="Coach tab" disabled={!onViewChange} onClick={() => { setOptionsOpen(false); onViewChange?.('coach'); }} />
               <SheetTile icon={Target} label="Drills" disabled={!onViewChange} onClick={() => { setOptionsOpen(false); onViewChange?.('drills'); }} />
               <SheetTile icon={RefreshCw} label="Re-analyze" disabled={!onReanalyze} onClick={() => { setOptionsOpen(false); onReanalyze?.(); }} />
+              {isNeon && <SheetTile icon={Film} label="Save as video" onClick={() => { setOptionsOpen(false); setVideoOpen(true); }} />}
             </div>
           </div>
         </div>
@@ -1863,7 +1879,9 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
   // ─────────────────────────────────────────────────────────────────────────
   if (neonPhone) {
     // The board takes the full width; under it there is just a peek of the details (tabs + a line or two).
-    const STRIP = 40, BUBBLE = 70, EVAL = 16, PEEK = 92;
+    // App: Chess.com-style engine lines (2 rows) under the eval bar.
+    const LINES = isNeon ? 53 : 0;
+    const STRIP = 40, BUBBLE = 70, EVAL = 16 + LINES, PEEK = 92;
     const fitPx = Math.max(240, Math.min(viewport.w, (neonH || viewport.h) - STRIP - BUBBLE - EVAL - PEEK));
     // within a few pixels of the screen width: take the full width (the peek gives up those pixels)
     const boardPx = viewport.w - fitPx <= 16 ? viewport.w : fitPx;
@@ -1911,6 +1929,7 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
           <div className="shrink-0">
             <EvalBar evaluation={move?.evalAfter ?? null} override={bestPreview?.evalInfo ?? null} orientation={orientation} horizontal />
           </div>
+          {isNeon && <EngineLines fen={fen} />}
           <div className="mx-auto shrink-0" style={{ width: boardPx }}>{renderBoard(boardPx)}</div>
 
           {/* Details sheet: peeks under the board; tap a tab or swipe up to pull it over the board, swipe down to close */}
@@ -1998,7 +2017,7 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
                 )}
               </div>
             )}
-            {neonOpen && neonTab === 'moves' && <MoveList moves={moves} currentIndex={currentIndex} onSelect={onIndexChange} />}
+            {neonOpen && neonTab === 'moves' && <MoveList moves={moves} currentIndex={currentIndex} onSelect={onIndexChange} qualityOf={correctedQuality} />}
             {neonOpen && neonTab === 'graph' && (
               <div className="card p-3">
                 <div className="mb-2 flex items-center justify-between">
@@ -2010,6 +2029,11 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
             )}
             {neonOpen && neonTab === 'report' && (
               <div className="space-y-3">
+                {isNeon && (
+                  <button onClick={() => setVideoOpen(true)} className="btn-primary h-12 w-full justify-center text-base">
+                    <Film size={18} /> Save game as video
+                  </button>
+                )}
                 {accuracyCard}
                 {keyMomentsCard}
                 {moveDetailsCard}
@@ -2207,7 +2231,7 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
 
       <div className="card p-4 max-h-[320px] lg:max-h-[600px] overflow-y-auto">
         <h3 className="text-sm font-semibold text-ink-300 mb-3">Moves</h3>
-        <MoveList moves={moves} currentIndex={currentIndex} onSelect={onIndexChange} />
+        <MoveList moves={moves} currentIndex={currentIndex} onSelect={onIndexChange} qualityOf={correctedQuality} />
       </div>
 
       <div className="space-y-4">
@@ -2320,8 +2344,9 @@ function MobileMoveStrip({ moves, currentIndex, onSelect, flat }: { moves: Analy
           <button
             data-current={i === currentIndex}
             onClick={() => onSelect(i)}
-            className={`px-2 py-1 rounded-md text-[15px] font-medium ${i === currentIndex ? 'bg-brand-500/25 text-brand-200' : 'text-ink-200 active:bg-ink-800'}`}
+            className={`px-2 py-1 rounded-md text-[15px] font-medium ${isNeon ? 'inline-flex items-center gap-1' : ''} ${i === currentIndex ? 'bg-brand-500/25 text-brand-200' : 'text-ink-200 active:bg-ink-800'}`}
           >
+            {isNeon && CC_NOTABLE.has(correctedQuality(m)) && <CcBadge quality={correctedQuality(m)} size={15} />}
             {m.san}
           </button>
         </span>
