@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react';
 import { Chess } from 'chess.js';
 import { noteMatePosition } from '@/native';
 import { soundForPositions } from '@/lib/sounds';
-import { isNeon } from '@/skin';
 import { Chessground } from '@lichess-org/chessground';
 import type { Api } from '@lichess-org/chessground/api';
 import type { Key } from '@lichess-org/chessground/types';
@@ -66,10 +65,10 @@ export function VariantBoard({ fen, orientation, turn, movable, dests, lastMove,
     api.current?.setAutoShapes(shapes);
   }, [fen, orientation, turn, movable, dests, lastMove, shapes, marks]);
 
-  // App: move / capture / check / checkmate sounds.
+  // Move / capture / check / checkmate sounds.
   const soundPrev = useRef<string | null>(null);
   useEffect(() => {
-    if (isNeon) soundForPositions(soundPrev.current, fen);
+    soundForPositions(soundPrev.current, fen);
     soundPrev.current = fen;
   }, [fen]);
 

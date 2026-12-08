@@ -159,10 +159,10 @@ export function ChessBoard({
   // (only mates are reported here: the end-of-game wrapper briefly holds the position before the mate, which must not
   // count as "left the mate"; GameEndBoard reports the real position itself)
   useEffect(() => { if (gameState.isCheckmate) noteMatePosition(fen.split(' ')[0], true); }, [fen, gameState.isCheckmate]);
-  // App: move / capture / castle / check / checkmate sounds as the position changes.
+  // Move / capture / castle / check / checkmate sounds as the position changes.
   const soundPrev = useRef<string | null>(null);
   useEffect(() => {
-    if (isNeon) soundForPositions(soundPrev.current, fen);
+    soundForPositions(soundPrev.current, fen);
     soundPrev.current = fen;
   }, [fen]);
 
