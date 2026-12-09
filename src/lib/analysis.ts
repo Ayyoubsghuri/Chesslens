@@ -3,7 +3,7 @@ import type { AnalyzedMove, EngineEval, ImportedGame, MoveQuality, OpeningInfo, 
 import { analyzePositions, evalToPawns, evalToWinChance, resetEngine } from './engine';
 import { getMoveHistory } from './pgn';
 import { BookWalker } from './openings';
-import { detectSacrifice, brilliantSacrifice } from './sacrifice';
+import { detectSacrifice, brilliantSacrifice, leavesPieceEnPrise } from './sacrifice';
 import { markOnlyMoves } from './only-move';
 import { isNeon } from '@/skin';
 import { accuracyFromLosses, moveLosses } from './accuracy-model';
@@ -393,7 +393,12 @@ function appBrilliant(m: AnalyzedMove): boolean {
     if (!isBest && rawLoss >= 1.5) return false;
     if (winAfter < 45) return false; // a sacrifice that leaves you worse is not brilliant
     const moverMate = m.evalAfter.mate !== null ? (m.color === 'w' ? m.evalAfter.mate : -m.evalAfter.mate) : null;
-    return !!brilliantSacrifice(m.fenBefore, played.from + played.to, m.evalAfter.continuation, m.color, moverMate !== null && moverMate > 0, winAfter, 10, 45, true, true);
+    if (brilliantSacrifice(m.fenBefore, played.from + played.to, m.evalAfter.continuation, m.color, moverMate !== null && moverMate > 0, winAfter, 10, 45, true, true)) return true;
+    // a piece left hanging that the opponent must not take (e.g. a queen move ignoring an attacked rook, mating instead)
+    if (!isBest && rawLoss >= 0.5) return false;
+    if (!(moverMate !== null && moverMate > 0) && winAfter < 60) return false;
+    const reply = m.evalAfter.bestMove ?? m.evalAfter.continuation.split(/\s+/)[0];
+    return leavesPieceEnPrise(m.fenBefore, played.from + played.to + (played.promotion ?? ''), m.color, reply);
   } catch {
     return false;
   }

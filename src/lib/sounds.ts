@@ -28,26 +28,30 @@ function noise(ctx: BaseAudioContext): AudioBuffer {
  * A wooden tap: a few tuned partials that ring for a few milliseconds, plus a tiny click.
  * `parts` = [frequency Hz, level, decay time-constant s]. This is what makes a piece sound like wood on a board.
  */
-function tap(ctx: BaseAudioContext, out: AudioNode, t: number, parts: [number, number, number][], clickLvl: number, clickFreq: number, pitch = 1) {
+function tap(ctx: BaseAudioContext, out: AudioNode, t: number, parts: [number, number, number][], clickLvl: number, clickFreq: number, pitch = 1, level = 1) {
+  // a gentle low-pass takes the edge off (no hard top end)
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass'; lp.frequency.value = 4500; lp.Q.value = 0.5;
+  lp.connect(out);
   for (const [f, lvl, tau] of parts) {
     const o = ctx.createOscillator();
     o.type = 'sine';
     o.frequency.value = f * pitch;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(lvl, t + 0.0007);
-    g.gain.setTargetAtTime(0, t + 0.0007, tau);
-    o.connect(g).connect(out);
-    o.start(t); o.stop(t + 0.0007 + tau * 9);
+    g.gain.linearRampToValueAtTime(lvl * level, t + 0.0012);
+    g.gain.setTargetAtTime(0, t + 0.0012, tau);
+    o.connect(g).connect(lp);
+    o.start(t); o.stop(t + 0.0012 + tau * 9);
     // the board's quiet ring after the hit
     if (tau < 0.012) {
       const r = ctx.createOscillator();
       r.type = 'sine'; r.frequency.value = f * pitch * 0.997;
       const rg = ctx.createGain();
       rg.gain.setValueAtTime(0, t);
-      rg.gain.linearRampToValueAtTime(lvl * 0.035, t + 0.003);
+      rg.gain.linearRampToValueAtTime(lvl * level * 0.035, t + 0.003);
       rg.gain.setTargetAtTime(0, t + 0.003, 0.028);
-      r.connect(rg).connect(out);
+      r.connect(rg).connect(lp);
       r.start(t); r.stop(t + 0.25);
     }
   }
@@ -60,16 +64,19 @@ function tap(ctx: BaseAudioContext, out: AudioNode, t: number, parts: [number, n
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(clickLvl, t + 0.0004);
     g.gain.setTargetAtTime(0, t + 0.0004, 0.0012);
-    src.connect(f).connect(g).connect(out);
+    src.connect(f).connect(g).connect(lp);
     src.start(t, Math.random() * 0.5); src.stop(t + 0.015);
   }
 }
 
-// partial sets (frequency, level, decay)
-const MOVE: [number, number, number][] = [[465, 0.3, 0.0065], [930, 0.55, 0.005], [1390, 0.24, 0.0035]];
-const CAPTURE: [number, number, number][] = [[560, 0.45, 0.0065], [910, 0.5, 0.0065], [1290, 0.34, 0.0075], [1455, 0.28, 0.0065], [2150, 0.16, 0.004]];
-const CHECK: [number, number, number][] = [[480, 0.15, 0.004], [890, 0.4, 0.0045], [1020, 0.36, 0.004], [1750, 0.42, 0.0035], [2700, 0.34, 0.0025], [4200, 0.18, 0.0015]];
-const NOTIFY: [number, number, number][] = [[392, 0.5, 0.03], [784, 0.12, 0.015]];
+// Partial sets: [frequency Hz, level dB, decay time-constant s]. Many close partials plus a low body (~150 Hz)
+// make a smooth, soft "thock"; a few pure tones alone sound thin and harsh.
+type P = [number, number, number];
+const db = (parts: P[], scale: number): [number, number, number][] => parts.map(([f, d, tau]) => [f, scale * Math.pow(10, d / 20), tau]);
+const MOVE = db([[152, -19, 0.006], [445, 0, 0.0045], [515, -4, 0.004], [632, -6, 0.0035], [703, -5, 0.0035], [808, -7, 0.003], [925, 0, 0.0035], [996, -6, 0.003], [1300, -7, 0.0025]], 0.34);
+const CAPTURE = db([[152, -20, 0.006], [457, -9, 0.005], [597, -7, 0.005], [808, -5, 0.0045], [878, -5, 0.0045], [996, -4, 0.0045], [1136, -4, 0.004], [1289, 0, 0.0045], [1359, -2, 0.004], [1441, 0, 0.0045], [2100, -10, 0.0025]], 0.26);
+const CHECK = db([[160, -24, 0.005], [480, -4, 0.0035], [560, -8, 0.003], [875, 0, 0.0035], [938, -2, 0.0035], [1038, -3, 0.003], [1300, -4, 0.003], [1750, -6, 0.0025], [2700, -14, 0.0015]], 0.34);
+const NOTIFY: [number, number, number][] = [[392, 0.3, 0.035], [784, 0.06, 0.018], [196, 0.08, 0.04]];
 
 /** Schedules one sound at time `t` (seconds, on ctx's clock) into `out`. `vol` scales it. */
 export function scheduleSound(ctx: BaseAudioContext, out: AudioNode, kind: SoundKind, t: number, vol = 1) {
@@ -79,27 +86,33 @@ export function scheduleSound(ctx: BaseAudioContext, out: AudioNode, kind: Sound
   const vary = 0.97 + Math.random() * 0.06; // no two taps exactly alike
   switch (kind) {
     case 'move':
-      tap(ctx, g, t, MOVE, 0.18, 1600, vary);
+      tap(ctx, g, t, MOVE, 0.05, 1400, vary);
+      tap(ctx, g, t + 0.005, MOVE, 0, 0, vary * 1.01, 0.4); // the piece settling
       break;
     case 'castle':
-      tap(ctx, g, t, MOVE, 0.16, 1600, vary);
-      tap(ctx, g, t + 0.072, MOVE, 0.16, 1700, vary * 1.04);
+      tap(ctx, g, t, MOVE, 0.05, 1400, vary);
+      tap(ctx, g, t + 0.005, MOVE, 0, 0, vary * 1.01, 0.4);
+      tap(ctx, g, t + 0.072, MOVE, 0.05, 1500, vary * 1.04);
+      tap(ctx, g, t + 0.077, MOVE, 0, 0, vary * 1.05, 0.4);
       break;
     case 'capture':
-      tap(ctx, g, t, CAPTURE, 0.26, 2400, vary);
-      tap(ctx, g, t + 0.011, [[1290, 0.12, 0.004]], 0.05, 2600, vary * 1.05);
+      // a light first knock, the main one 7 ms later (one piece knocking the other off)
+      tap(ctx, g, t, CAPTURE, 0.04, 2000, vary * 0.98, 0.35);
+      tap(ctx, g, t + 0.007, CAPTURE, 0.08, 2200, vary);
       break;
     case 'check':
-      tap(ctx, g, t, CHECK, 0.4, 4000, vary);
+      tap(ctx, g, t, CHECK, 0.08, 2600, vary);
+      tap(ctx, g, t + 0.005, CHECK, 0, 0, vary * 1.01, 0.35);
       break;
     case 'promote':
-      tap(ctx, g, t, MOVE, 0.18, 1600, vary);
+      tap(ctx, g, t, MOVE, 0.05, 1400, vary);
       tap(ctx, g, t + 0.09, [[1175, 0.18, 0.04], [1568, 0.12, 0.04]], 0, 0);
       break;
     case 'mate':
       // the final tap, then a soft two-note "game over"
-      tap(ctx, g, t, CAPTURE, 0.26, 2400, vary);
-      tap(ctx, g, t + 0.05, CHECK, 0.15, 3000, vary);
+      tap(ctx, g, t, CAPTURE, 0.04, 2000, vary * 0.98, 0.35);
+      tap(ctx, g, t + 0.007, CAPTURE, 0.08, 2200, vary);
+      tap(ctx, g, t + 0.05, CHECK, 0.05, 2600, vary);
       tap(ctx, g, t + 0.17, NOTIFY, 0, 0);
       tap(ctx, g, t + 0.31, NOTIFY, 0, 0, 1.335);
       break;
