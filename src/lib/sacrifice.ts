@@ -126,6 +126,8 @@ export function brilliantSacrifice(
     let mated = false;
     /** a plain trade: the piece taken on the first reply was simply won back on the next move */
     let tradedBack = false;
+    /** value of the piece the opponent took on its first reply */
+    let firstTaken = 0;
     for (const uci of pv) {
       const m = playUci(chess, uci);
       if (!m) break;
@@ -134,11 +136,17 @@ export function brilliantSacrifice(
       if (played % 2 === 1) {
         // the opponent's move: did it take one of the mover's valuable pieces while the mover is behind?
         // the opponent takes it right away: a piece lost later in the line belongs to another plan, not to this move
-        if (played === 1 && m.captured && VALUES[m.captured as keyof typeof VALUES] >= 3 && diff <= -2) gaveValuable = true;
+        if (played === 1 && m.captured && VALUES[m.captured as keyof typeof VALUES] >= 3 && diff <= -2) {
+          gaveValuable = true;
+          firstTaken = VALUES[m.captured as keyof typeof VALUES];
+        }
         lowPoint = Math.min(lowPoint, diff);
       } else {
         net = diff;
-        if (played === 2 && gaveValuable && diff > -2 && !(winBackCounts && diff >= 1) && !chess.isCheckmate()) tradedBack = true;
+        // "won back more": the piece taken right back must be worth MORE than the one given (a knight given to take a
+        // rook). A rook given and a rook taken back is a plain trade, even when some pawn was picked up before it.
+        const wonBackMore = winBackCounts && diff >= 1 && m.captured !== undefined && VALUES[m.captured as keyof typeof VALUES] > firstTaken;
+        if (played === 2 && gaveValuable && diff > -2 && !wonBackMore && !chess.isCheckmate()) tradedBack = true;
       }
       if (chess.isCheckmate()) { mated = chess.turn() !== color; break; }
     }
@@ -163,5 +171,37 @@ export function brilliantSacrifice(
     return null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * App (Chess.com rule): a valuable piece is LEFT en prise. After the move the opponent can take one of the mover's
+ * pieces (knight, bishop, rook or queen) and come out at least 2 points up (counting a recapture and whatever the move
+ * itself captured), but the engine's best reply does NOT take it (taking would lose, e.g. to mate).
+ * `bestReply` is the engine's best answer after the move (UCI). Returns true when such a piece is offered.
+ */
+export function leavesPieceEnPrise(fenBefore: string, playedUci: string, color: PieceColor, bestReply: string | null | undefined): boolean {
+  try {
+    const chess = new Chess(fenBefore);
+    const played = playUci(chess, playedUci);
+    if (!played || chess.isGameOver()) return false;
+    const gotNow = played.captured ? VALUES[played.captured as keyof typeof VALUES] : 0;
+    const reply = (bestReply ?? '').slice(0, 4);
+    const fenAfter = chess.fen();
+    for (const cap of chess.moves({ verbose: true })) {
+      if (!cap.captured || cap.promotion) continue;
+      const value = VALUES[cap.captured as keyof typeof VALUES];
+      if (value < 3) continue;
+      // the engine takes it after all: not offered, just a trade / lost piece the caller judges elsewhere
+      if (reply && reply.slice(2, 4) === cap.to) return false;
+      const probe = new Chess(fenAfter);
+      probe.move({ from: cap.from, to: cap.to });
+      const recapture = probe.moves({ verbose: true }).some((r) => r.to === cap.to && r.captured);
+      const gain = value - (recapture ? VALUES[cap.piece as keyof typeof VALUES] : 0) - gotNow;
+      if (gain >= 2) return true;
+    }
+    return false;
+  } catch {
+    return false;
   }
 }
