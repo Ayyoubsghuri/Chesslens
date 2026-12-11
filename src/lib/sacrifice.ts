@@ -192,8 +192,8 @@ export function leavesPieceEnPrise(fenBefore: string, playedUci: string, color: 
       if (!cap.captured || cap.promotion) continue;
       const value = VALUES[cap.captured as keyof typeof VALUES];
       if (value < 3) continue;
-      // the engine takes it after all: not offered, just a trade / lost piece the caller judges elsewhere
-      if (reply && reply.slice(2, 4) === cap.to) return false;
+      // the engine takes this one: not an offer the opponent declines (a trade, judged elsewhere) - look at the others
+      if (reply && reply.slice(2, 4) === cap.to) continue;
       const probe = new Chess(fenAfter);
       probe.move({ from: cap.from, to: cap.to });
       const recapture = probe.moves({ verbose: true }).some((r) => r.to === cap.to && r.captured);
