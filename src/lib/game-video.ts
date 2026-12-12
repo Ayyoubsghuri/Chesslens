@@ -855,44 +855,45 @@ async function renderSoundtrack(tl: TL, music: boolean): Promise<AudioBuffer | n
     if (s.quality === 'blunder') events.push({ t: s.slideEnd + 0.12, play: (ctx, out, t) => scheduleSound(ctx, out, 'blunder', t, 0.7) });
   }
 
-  // render in chunks (each with room for the last sounds to ring out), then mix
+  // Render in short chunks (each with room for the last sounds to ring out), two at a time, straight into ONE buffer.
+  // (All chunks at once = one audio thread each and several copies of the whole track: phones ran out of memory.)
   const CHUNK = 4, TAIL = 3;
-  const mixL = new Float32Array(len), mixR = new Float32Array(len);
-  const jobs: Promise<void>[] = [];
-  for (let c0 = 0; c0 < tl.total; c0 += CHUNK) {
+  const mixed: AudioBuffer = new AudioBuffer({ numberOfChannels: 2, length: len, sampleRate: SR });
+  const mixL = mixed.getChannelData(0), mixR = mixed.getChannelData(1);
+  const chunks: number[] = [];
+  for (let c0 = 0; c0 < tl.total; c0 += CHUNK) chunks.push(c0);
+  const renderChunk = async (c0: number) => {
     const evs = events.filter((e) => e.t >= c0 && e.t < c0 + CHUNK);
-    if (!evs.length) continue;
+    if (!evs.length) return;
     const start = Math.floor(c0 * SR);
     const n = Math.min(Math.ceil((CHUNK + TAIL) * SR), len - start);
-    if (n <= 0) continue;
+    if (n <= 0) return;
     const ctx: OfflineAudioContext = new OAC(2, n, SR);
     for (const e of evs) e.play(ctx, ctx.destination, Math.max(0, e.t - start / SR));
-    jobs.push(ctx.startRendering().then((buf: AudioBuffer) => {
-      const L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
-      for (let i = 0; i < L.length; i++) { mixL[start + i] += L[i]; mixR[start + i] += R[i]; }
-    }));
-  }
-  await Promise.all(jobs);
+    const buf: AudioBuffer = await ctx.startRendering();
+    const L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
+    for (let i = 0; i < L.length; i++) { mixL[start + i] += L[i]; mixR[start + i] += R[i]; }
+  };
+  let next = 0;
+  const worker = async () => { while (next < chunks.length) await renderChunk(chunks[next++]); };
+  await Promise.all([worker(), worker()]);
 
-  // master: compressor + gain over the whole mix (one source, so it is quick)
-  const ctx: OfflineAudioContext = new OAC(2, len, SR);
-  const mixed = ctx.createBuffer(2, len, SR);
-  mixed.copyToChannel(mixL, 0); mixed.copyToChannel(mixR, 1);
-  const src = ctx.createBufferSource(); src.buffer = mixed;
-  const master = ctx.createDynamicsCompressor();
-  master.threshold.value = -12; master.ratio.value = 4;
-  const out = ctx.createGain(); out.gain.value = 0.85;
-  src.connect(master).connect(out).connect(ctx.destination);
-  src.start(0);
-  const done: AudioBuffer = await ctx.startRendering();
-  // never clip: bring loud peaks just under full scale
-  let peak = 0;
-  for (let ch = 0; ch < done.numberOfChannels; ch++) { const d = done.getChannelData(ch); for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > peak) peak = v; } }
+  // master, in place: a compressor (threshold -12 dB, ratio 4) and gain, then never clip
+  const thr = Math.pow(10, -12 / 20), atk = 1 - Math.exp(-1 / (0.003 * SR)), rel = 1 - Math.exp(-1 / (0.25 * SR));
+  let env = 0, peak = 0;
+  for (let i = 0; i < len; i++) {
+    const lv = Math.max(Math.abs(mixL[i]), Math.abs(mixR[i]));
+    env += (lv > env ? atk : rel) * (lv - env);
+    const g = (env > thr ? Math.pow(env / thr, 1 / 4 - 1) : 1) * 0.85;
+    mixL[i] *= g; mixR[i] *= g;
+    const o = Math.max(Math.abs(mixL[i]), Math.abs(mixR[i]));
+    if (o > peak) peak = o;
+  }
   if (peak > 0.95) {
     const k = 0.95 / peak;
-    for (let ch = 0; ch < done.numberOfChannels; ch++) { const d = done.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] *= k; }
+    for (let i = 0; i < len; i++) { mixL[i] *= k; mixR[i] *= k; }
   }
-  return done;
+  return mixed;
 }
 
 let noiseB: AudioBuffer | null = null;
