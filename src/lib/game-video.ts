@@ -889,8 +889,8 @@ async function renderSoundtrack(tl: TL, music: boolean): Promise<AudioBuffer | n
     const o = Math.max(Math.abs(mixL[i]), Math.abs(mixR[i]));
     if (o > peak) peak = o;
   }
-  if (peak > 0.95) {
-    const k = 0.95 / peak;
+  if (peak > 0.89) {
+    const k = 0.89 / peak;
     for (let i = 0; i < len; i++) { mixL[i] *= k; mixR[i] *= k; }
   }
   return mixed;
