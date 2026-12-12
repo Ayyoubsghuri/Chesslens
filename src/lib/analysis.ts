@@ -115,7 +115,8 @@ export function classifyMove(
     const moverMate = evalAfter.mate !== null ? (color === 'w' ? evalAfter.mate : -evalAfter.mate) : null;
     // App: the line's captures are played out, and a move that leaves you losing is never brilliant (Chess.com).
     const payoff = brilliantSacrifice(fenBefore, playedMove, evalAfter.continuation, color, moverMate !== null && moverMate > 0, winAfter, 10, 60, false, isNeon);
-    if (payoff && (!isNeon || winAfter >= 45) && (payoff === 'mate' || (!hadForcedWin && winBefore < 85))) {
+    // App: brilliants are decided afterwards by markChesscomBrilliants (stricter, Chess.com rules)
+    if (payoff && !isNeon && (payoff === 'mate' || (!hadForcedWin && winBefore < 85))) {
       return { quality: 'brilliant', delta, isBest, evalLoss, winPercentLoss };
     }
   }
@@ -349,7 +350,17 @@ function gameMateSacrifice(moves: AnalyzedMove[], i: number, maxPlies = 12): boo
       if (!r) break;
       line.push(r.from + r.to + (r.promotion ?? ''));
     }
-    return brilliantSacrifice(m.fenBefore, played.from + played.to, line.join(' '), m.color, false, 0, maxPlies) === 'mate';
+    if (brilliantSacrifice(m.fenBefore, played.from + played.to, line.join(' '), m.color, false, 0, maxPlies) !== 'mate') return false;
+    if (!isNeon) return true;
+    // App (Chess.com): the mate must come from the sacrifice, not from the opponent blundering afterwards,
+    // and the engine must rate the sacrifice itself as (nearly) the best move.
+    if ((m.winPercentLoss ?? 0) >= 1 || !m.evalAfter || winPercentFor(m.evalAfter, m.color) < 50) return false;
+    let mated = false;
+    for (const n of moves.slice(i + 1, i + 1 + maxPlies)) {
+      if (n.color !== m.color && ['inaccuracy', 'mistake', 'blunder', 'miss'].includes(n.quality)) return false;
+      if (n.san.includes('#')) { mated = true; break; }
+    }
+    return mated;
   } catch {
     return false;
   }
@@ -390,13 +401,17 @@ function appBrilliant(m: AnalyzedMove): boolean {
     const winAfter = winPercentFor(m.evalAfter, m.color);
     const rawLoss = Math.max(0, winBefore - winAfter);
     const isBest = m.isBestMove || (m.evalBefore.bestMove ?? '').slice(0, 4) === played.from + played.to;
-    if (!isBest && rawLoss >= 1.5) return false;
-    if (winAfter < 45) return false; // a sacrifice that leaves you worse is not brilliant
-    const moverMate = m.evalAfter.mate !== null ? (m.color === 'w' ? m.evalAfter.mate : -m.evalAfter.mate) : null;
-    if (brilliantSacrifice(m.fenBefore, played.from + played.to, m.evalAfter.continuation, m.color, moverMate !== null && moverMate > 0, winAfter, 10, 45, true, true)) return true;
-    // a piece left hanging that the opponent must not take (e.g. a queen move ignoring an attacked rook, mating instead)
+    // Chess.com: the best move (or within a hair of it) ...
     if (!isBest && rawLoss >= 0.5) return false;
-    if (!(moverMate !== null && moverMate > 0) && winAfter < 60) return false;
+    const moverMate = m.evalAfter.mate !== null ? (m.color === 'w' ? m.evalAfter.mate : -m.evalAfter.mate) : null;
+    const mating = moverMate !== null && moverMate > 0;
+    // ... not when you were already completely winning anyway (unless it forces mate) ...
+    if (!mating && winBefore >= 90) return false;
+    // ... and you must stand clearly well afterwards, not just "not lost".
+    if (!mating && winAfter < 55) return false;
+    if (brilliantSacrifice(m.fenBefore, played.from + played.to, m.evalAfter.continuation, m.color, mating, winAfter, 10, 65, true, true)) return true;
+    // a piece left hanging that the opponent must not take (e.g. a queen move ignoring an attacked rook, mating instead)
+    if (!mating && winAfter < 60) return false;
     const reply = m.evalAfter.bestMove ?? m.evalAfter.continuation.split(/\s+/)[0];
     return leavesPieceEnPrise(m.fenBefore, played.from + played.to + (played.promotion ?? ''), m.color, reply);
   } catch {

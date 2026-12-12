@@ -525,6 +525,47 @@ const LABEL: Partial<Record<MoveQuality, [string, string]>> = {
   miss: ['MISSED WIN', '#ff6b55'],
 };
 
+// ---- pre-drawn layers for the edit style (shadow blur is very slow on phones, so it is drawn only once) ----
+const BOARD_PAD = 90, GLOW_PAD = 70;
+const layerCache = new Map<string, HTMLCanvasElement>();
+function layer(key: string, w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): HTMLCanvasElement {
+  let cv = layerCache.get(key);
+  if (!cv) {
+    cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    draw(cv.getContext('2d')!);
+    layerCache.set(key, cv);
+  }
+  return cv;
+}
+function boardLayer() {
+  return layer('board', BOARD + BOARD_PAD * 2, BOARD + BOARD_PAD * 2, (c) => {
+    c.save();
+    c.shadowColor = 'rgba(120,200,255,.35)'; c.shadowBlur = 60;
+    c.fillStyle = E_DARK; c.fillRect(BOARD_PAD, BOARD_PAD, BOARD, BOARD);
+    c.restore();
+    for (let r = 0; r < 8; r++) for (let col = 0; col < 8; col++) {
+      c.fillStyle = (r + col) % 2 === 0 ? E_LIGHT : E_DARK;
+      c.fillRect(BOARD_PAD + col * SQ, BOARD_PAD + r * SQ, SQ, SQ);
+    }
+  });
+}
+function glowSprite(color: string) {
+  return layer('glow' + color, SQ + GLOW_PAD * 2, SQ + GLOW_PAD * 2, (c) => {
+    c.shadowColor = color; c.shadowBlur = 45;
+    c.fillStyle = color; c.fillRect(GLOW_PAD, GLOW_PAD, SQ, SQ);
+  });
+}
+function vignetteLayer() {
+  return layer('vignette', W, H, (c) => {
+    const vg = c.createRadialGradient(W / 2, H / 2, H * 0.25, W / 2, H / 2, H * 0.75);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.75)');
+    c.fillStyle = vg; c.fillRect(0, 0, W, H);
+  });
+}
+
+let restCache: { k: number; tl: TL; cv: HTMLCanvasElement } | null = null;
+
 function drawEditFrame(ctx: CanvasRenderingContext2D, t: number, a: AnalysisResult, tl: TL, assets: Assets, opt: VideoOptions) {
   const white = opt.orientation === 'white';
   const g = a.game as any;
@@ -568,72 +609,86 @@ function drawEditFrame(ctx: CanvasRenderingContext2D, t: number, a: AnalysisResu
   }
 
   ctx.save();
-  ctx.translate(W / 2 + sx, H / 2 - 20 + sy);
-  ctx.rotate(cam.rot);
-  ctx.scale(cam.zoom, cam.zoom);
-  ctx.translate(-cam.fx, -cam.fy - BOARD_Y);
-
-  // board with a soft glow around it
-  ctx.save();
-  ctx.shadowColor = 'rgba(120,200,255,.35)'; ctx.shadowBlur = 60;
-  ctx.fillStyle = E_DARK; ctx.fillRect(0, BOARD_Y, BOARD, BOARD);
-  ctx.restore();
-  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
-    ctx.fillStyle = (r + c) % 2 === 0 ? E_LIGHT : E_DARK;
-    ctx.fillRect(c * SQ, BOARD_Y + r * SQ, SQ, SQ);
-  }
-
-  // neon squares
-  const glowSq = (sq: string, color: string, alpha: number) => {
-    const s = sqXY(sq, white);
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.shadowColor = color; ctx.shadowBlur = 45;
-    ctx.fillStyle = color; ctx.fillRect(s.x, s.y, SQ, SQ);
-    ctx.restore();
-  };
-  if (step) {
-    const bad = step.quality === 'blunder' || step.quality === 'mistake' || step.quality === 'miss';
-    if (step.from) glowSq(step.from, NEON_FROM, 0.55);
-    if (step.to) glowSq(step.to, bad ? NEON_BAD : step.quality === 'brilliant' ? '#1fe0d4' : NEON_TO, sliding ? 0.45 : 0.75);
-    // king in check / mated
-    if (!sliding && (step.sound === 'check' || step.mate)) {
-      const kingColor = step.move.color === 'w' ? 'bk' : 'wk';
-      for (const [sq, pc] of step.after) if (pc === kingColor) glowSq(sq, NEON_BAD, step.mate ? 0.6 + 0.3 * Math.sin(t * 10) : 0.55);
-    }
-  }
-
-  // pieces
-  const draw = (piece: string, x: number, y: number, alpha = 1, scale = 1) => {
-    const img = assets.pieces[piece];
-    if (!img) return;
-    ctx.globalAlpha = alpha;
-    const d = SQ * scale, o = (SQ - d) / 2;
-    ctx.drawImage(img, x + o, y + o, d, d);
-    ctx.globalAlpha = 1;
-  };
-  if (!step) {
-    for (const [sq, pc] of boardOf(a.moves[0]?.fenBefore ?? new Chess().fen())) { const s = sqXY(sq, white); draw(pc, s.x, s.y); }
-  } else if (sliding) {
-    const moving = new Set(step.slides.map((s) => s.from));
-    const capturedSq = new Set(step.captured.map((c) => c.sq));
-    for (const [sq, pc] of step.before) {
-      if (moving.has(sq)) continue;
-      const s = sqXY(sq, white);
-      draw(pc, s.x, s.y, capturedSq.has(sq) ? 1 - p * 0.5 : 1);
-    }
-    for (const sl of step.slides) {
-      const a1 = sqXY(sl.from, white), b1 = sqXY(sl.to, white);
-      const piece = p < 0.9 ? step.before.get(sl.from) ?? sl.piece : sl.piece;
-      // the piece lifts a little in the middle of its jump
-      draw(piece, a1.x + (b1.x - a1.x) * p, a1.y + (b1.y - a1.y) * p, 1, 1 + Math.sin(p * Math.PI) * 0.22);
-    }
+  if (Math.abs(cam.zoom - 1) < 0.004 && Math.abs(cam.rot) < 0.0015) {
+    // the camera is at rest: whole pixels, no scaling, so the board is a plain (fast) copy
+    ctx.translate(Math.round(W / 2 + sx - cam.fx), Math.round(H / 2 - 20 + sy - cam.fy - BOARD_Y));
   } else {
-    for (const [sq, pc] of step.after) {
+    ctx.translate(W / 2 + sx, H / 2 - 20 + sy);
+    ctx.rotate(cam.rot);
+    ctx.scale(cam.zoom, cam.zoom);
+    ctx.translate(-cam.fx, -cam.fy - BOARD_Y);
+  }
+
+  // board, neon squares and pieces. Once the piece has landed nothing moves on the board until the next move,
+  // so that picture is drawn once and reused (drawing it every frame is most of the work).
+  const scene = (ctx: CanvasRenderingContext2D, since: number, sliding: boolean) => {
+    // board with a soft glow around it (drawn once, then reused: blur is the slowest thing to draw)
+    ctx.drawImage(boardLayer(), -BOARD_PAD, BOARD_Y - BOARD_PAD);
+
+    // neon squares
+    const glowSq = (sq: string, color: string, alpha: number) => {
       const s = sqXY(sq, white);
-      const landed = sq === step.to ? 1 + 0.18 * Math.exp(-since * 14) : 1;
-      draw(pc, s.x, s.y, 1, landed);
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(glowSprite(color), s.x - GLOW_PAD, s.y - GLOW_PAD);
+      ctx.globalAlpha = 1;
+    };
+    if (step) {
+      const bad = step.quality === 'blunder' || step.quality === 'mistake' || step.quality === 'miss';
+      if (step.from) glowSq(step.from, NEON_FROM, 0.55);
+      if (step.to) glowSq(step.to, bad ? NEON_BAD : step.quality === 'brilliant' ? '#1fe0d4' : NEON_TO, sliding ? 0.45 : 0.75);
+      // king in check / mated
+      if (!sliding && (step.sound === 'check' || step.mate)) {
+        const kingColor = step.move.color === 'w' ? 'bk' : 'wk';
+        for (const [sq, pc] of step.after) if (pc === kingColor) glowSq(sq, NEON_BAD, step.mate ? 0.6 + 0.3 * Math.sin(t * 10) : 0.55);
+      }
     }
+
+    // pieces
+    const draw = (piece: string, x: number, y: number, alpha = 1, scale = 1) => {
+      const img = assets.pieces[piece];
+      if (!img) return;
+      ctx.globalAlpha = alpha;
+      const d = SQ * scale, o = (SQ - d) / 2;
+      ctx.drawImage(img, x + o, y + o, d, d);
+      ctx.globalAlpha = 1;
+    };
+    if (!step) {
+      for (const [sq, pc] of boardOf(a.moves[0]?.fenBefore ?? new Chess().fen())) { const s = sqXY(sq, white); draw(pc, s.x, s.y); }
+    } else if (sliding) {
+      const moving = new Set(step.slides.map((s) => s.from));
+      const capturedSq = new Set(step.captured.map((c) => c.sq));
+      for (const [sq, pc] of step.before) {
+        if (moving.has(sq)) continue;
+        const s = sqXY(sq, white);
+        draw(pc, s.x, s.y, capturedSq.has(sq) ? 1 - p * 0.5 : 1);
+      }
+      for (const sl of step.slides) {
+        const a1 = sqXY(sl.from, white), b1 = sqXY(sl.to, white);
+        const piece = p < 0.9 ? step.before.get(sl.from) ?? sl.piece : sl.piece;
+        // the piece lifts a little in the middle of its jump
+        draw(piece, a1.x + (b1.x - a1.x) * p, a1.y + (b1.y - a1.y) * p, 1, 1 + Math.sin(p * Math.PI) * 0.22);
+      }
+    } else {
+      for (const [sq, pc] of step.after) {
+        const s = sqXY(sq, white);
+        const landed = sq === step.to ? 1 + 0.18 * Math.exp(-since * 14) : 1;
+        draw(pc, s.x, s.y, 1, landed);
+      }
+    }
+  };
+  const resting = !!step && !sliding && since > 0.4 && !step.mate;
+  if (resting) {
+    if (!restCache || restCache.k !== k || restCache.tl !== tl) {
+      const cv = restCache?.cv ?? document.createElement('canvas');
+      cv.width = BOARD + BOARD_PAD * 2; cv.height = BOARD + BOARD_PAD * 2;
+      const c = cv.getContext('2d')!;
+      c.translate(BOARD_PAD, BOARD_PAD - BOARD_Y);
+      scene(c, 10, false);
+      restCache = { k, tl, cv };
+    }
+    ctx.drawImage(restCache.cv, -BOARD_PAD, BOARD_Y - BOARD_PAD);
+  } else scene(ctx, since, sliding);
+  if (step && !sliding) {
     // capture burst: a ring that flies out of the square
     if (step.sound === 'capture' || step.mate) {
       const s = sqXY(step.to, white);
@@ -663,9 +718,7 @@ function drawEditFrame(ctx: CanvasRenderingContext2D, t: number, a: AnalysisResu
     ctx.fillRect(0, 0, W, H);
   }
   // vignette
-  const vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.25, W / 2, H / 2, H * 0.75);
-  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.75)');
-  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(vignetteLayer(), 0, 0);
 
   // intro: names, then 3 · 2 · 1 on the beats
   if (!step && t < tl.introEnd) {
@@ -726,46 +779,50 @@ function fitTextAt(ctx: CanvasRenderingContext2D, text: string, size: number, ma
 const SR = 48000;
 
 /** Phonk-style beat at BPM (kick, clap, hats, 808, cowbell) + the move sounds. Returns the mixed audio. */
+/** A sound placed on the timeline: `play` builds its (short-lived) audio nodes at local time `tt`. */
+type SoundEvent = { t: number; play: (ctx: BaseAudioContext, dest: AudioNode, tt: number) => void };
+
+/**
+ * The soundtrack. Thousands of short sounds (beat + move sounds): rendering them in ONE offline graph is very slow,
+ * because every node then lives for the whole video. So the timeline is cut into short chunks, each rendered on its
+ * own (in parallel), mixed together, and passed once through the master compressor.
+ */
 async function renderSoundtrack(tl: TL, music: boolean): Promise<AudioBuffer | null> {
   const OAC = (globalThis as any).OfflineAudioContext || (globalThis as any).webkitOfflineAudioContext;
   if (!OAC) return null;
   const len = Math.ceil(tl.total * SR);
-  const ctx: OfflineAudioContext = new OAC(2, len, SR);
-  const master = ctx.createDynamicsCompressor();
-  master.threshold.value = -12; master.ratio.value = 4;
-  const out = ctx.createGain(); out.gain.value = 0.85;
-  master.connect(out).connect(ctx.destination);
+  const events: SoundEvent[] = [];
 
   const mateStep = tl.steps.find((s) => s.mate);
   const musicEnd = mateStep ? mateStep.slideEnd - BEAT : tl.total - BEAT * 2;
   if (music && tl.edit) {
-    const bus = ctx.createGain();
-    bus.gain.value = 0.55;
-    bus.connect(master);
+    const BUS = 0.55;
     const drop = tl.steps[0]?.slideEnd ?? tl.introEnd;
-    const n = noiseBuf(ctx);
-    const hit = (t: number, f0: number, f1: number, dur: number, gain: number, type: OscillatorType = 'sine', dist = false) => {
-      const o = ctx.createOscillator(); o.type = type;
-      o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.6);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      if (dist) { const ws = ctx.createWaveShaper(); ws.curve = distCurve(); o.connect(ws).connect(g); } else o.connect(g);
-      g.connect(bus); o.start(t); o.stop(t + dur + 0.02);
-    };
-    const nz = (t: number, type: BiquadFilterType, freq: number, dur: number, gain: number) => {
-      const src = ctx.createBufferSource(); src.buffer = n;
-      const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq;
-      const g = ctx.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-      src.connect(f).connect(g).connect(bus); src.start(t, (t * 7.3) % 1); src.stop(t + dur + 0.02);
-    };
-    const bell = (t: number, freq: number) => {
-      for (const [mul, gn] of [[1, 0.09], [1.48, 0.06]] as const) {
-        const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = freq * mul;
-        const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq * 1.2; f.Q.value = 3;
-        const g = ctx.createGain(); g.gain.setValueAtTime(gn, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
-        o.connect(f).connect(g).connect(bus); o.start(t); o.stop(t + 0.25);
-      }
-    };
+    const hit = (t0: number, f0: number, f1: number, dur: number, gain: number, type: OscillatorType = 'sine', dist = false) =>
+      events.push({ t: t0, play: (ctx, bus, t) => {
+        const o = ctx.createOscillator(); o.type = type;
+        o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.6);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(gain * BUS, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        if (dist) { const ws = ctx.createWaveShaper(); ws.curve = distCurve(); o.connect(ws).connect(g); } else o.connect(g);
+        g.connect(bus); o.start(t); o.stop(t + dur + 0.02);
+      } });
+    const nz = (t0: number, type: BiquadFilterType, freq: number, dur: number, gain: number) =>
+      events.push({ t: t0, play: (ctx, bus, t) => {
+        const src = ctx.createBufferSource(); src.buffer = noiseBuf(ctx);
+        const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+        const g = ctx.createGain(); g.gain.setValueAtTime(gain * BUS, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        src.connect(f).connect(g).connect(bus); src.start(t, (t0 * 7.3) % 1); src.stop(t + dur + 0.02);
+      } });
+    const bell = (t0: number, freq: number) =>
+      events.push({ t: t0, play: (ctx, bus, t) => {
+        for (const [mul, gn] of [[1, 0.09], [1.48, 0.06]] as const) {
+          const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = freq * mul;
+          const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq * 1.2; f.Q.value = 3;
+          const g = ctx.createGain(); g.gain.setValueAtTime(gn * BUS, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+          o.connect(f).connect(g).connect(bus); o.start(t); o.stop(t + 0.25);
+        }
+      } });
     const S16 = BEAT / 4;
     const KICK = [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1];
     const BASS = [55, 55, 43.65, 49]; // A, A, F, G (one per bar)
@@ -793,11 +850,50 @@ async function renderSoundtrack(tl: TL, music: boolean): Promise<AudioBuffer | n
 
   // move sounds, right when each piece lands
   for (const s of tl.steps) {
-    scheduleSound(ctx, master, s.sound, s.slideEnd, 1);
-    if (s.quality === 'brilliant') scheduleSound(ctx, master, 'brilliant', s.slideEnd + 0.08, 0.8);
-    if (s.quality === 'blunder') scheduleSound(ctx, master, 'blunder', s.slideEnd + 0.12, 0.7);
+    events.push({ t: s.slideEnd, play: (ctx, out, t) => scheduleSound(ctx, out, s.sound, t, 1) });
+    if (s.quality === 'brilliant') events.push({ t: s.slideEnd + 0.08, play: (ctx, out, t) => scheduleSound(ctx, out, 'brilliant', t, 0.8) });
+    if (s.quality === 'blunder') events.push({ t: s.slideEnd + 0.12, play: (ctx, out, t) => scheduleSound(ctx, out, 'blunder', t, 0.7) });
   }
-  return ctx.startRendering();
+
+  // Render in short chunks (each with room for the last sounds to ring out), two at a time, straight into ONE buffer.
+  // (All chunks at once = one audio thread each and several copies of the whole track: phones ran out of memory.)
+  const CHUNK = 4, TAIL = 3;
+  const mixed: AudioBuffer = new AudioBuffer({ numberOfChannels: 2, length: len, sampleRate: SR });
+  const mixL = mixed.getChannelData(0), mixR = mixed.getChannelData(1);
+  const chunks: number[] = [];
+  for (let c0 = 0; c0 < tl.total; c0 += CHUNK) chunks.push(c0);
+  const renderChunk = async (c0: number) => {
+    const evs = events.filter((e) => e.t >= c0 && e.t < c0 + CHUNK);
+    if (!evs.length) return;
+    const start = Math.floor(c0 * SR);
+    const n = Math.min(Math.ceil((CHUNK + TAIL) * SR), len - start);
+    if (n <= 0) return;
+    const ctx: OfflineAudioContext = new OAC(2, n, SR);
+    for (const e of evs) e.play(ctx, ctx.destination, Math.max(0, e.t - start / SR));
+    const buf: AudioBuffer = await ctx.startRendering();
+    const L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
+    for (let i = 0; i < L.length; i++) { mixL[start + i] += L[i]; mixR[start + i] += R[i]; }
+  };
+  let next = 0;
+  const worker = async () => { while (next < chunks.length) await renderChunk(chunks[next++]); };
+  await Promise.all([worker(), worker()]);
+
+  // master, in place: a compressor (threshold -12 dB, ratio 4) and gain, then never clip
+  const thr = Math.pow(10, -12 / 20), atk = 1 - Math.exp(-1 / (0.003 * SR)), rel = 1 - Math.exp(-1 / (0.25 * SR));
+  let env = 0, peak = 0;
+  for (let i = 0; i < len; i++) {
+    const lv = Math.max(Math.abs(mixL[i]), Math.abs(mixR[i]));
+    env += (lv > env ? atk : rel) * (lv - env);
+    const g = (env > thr ? Math.pow(env / thr, 1 / 4 - 1) : 1) * 0.85;
+    mixL[i] *= g; mixR[i] *= g;
+    const o = Math.max(Math.abs(mixL[i]), Math.abs(mixR[i]));
+    if (o > peak) peak = o;
+  }
+  if (peak > 0.89) {
+    const k = 0.89 / peak;
+    for (let i = 0; i < len; i++) { mixL[i] *= k; mixR[i] *= k; }
+  }
+  return mixed;
 }
 
 let noiseB: AudioBuffer | null = null;
