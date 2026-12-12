@@ -139,7 +139,8 @@ export async function saveFile(blob: Blob, name: string): Promise<SavedFile> {
     setTimeout(() => URL.revokeObjectURL(url), 30_000);
     return { where: 'Downloads', uri: null };
   }
-  const data = await blobToBase64(blob);
+  // Written in small pieces: one huge base64 string for a long video can run the app out of memory and crash it.
+  const PIECE = 3 * 256 * 1024; // a multiple of 3 bytes, so each piece is valid base64 on its own
   const spots: [string, string, string][] = [
     ['EXTERNAL_STORAGE', `Movies/ChessLens/${name}`, 'Gallery · Movies/ChessLens'],
     ['DOCUMENTS', `ChessLens/${name}`, 'Documents/ChessLens'],
@@ -148,7 +149,10 @@ export async function saveFile(blob: Blob, name: string): Promise<SavedFile> {
   let lastErr: unknown = null;
   for (const [directory, path, where] of spots) {
     try {
-      const r = await fs.writeFile({ path, data, directory, recursive: true });
+      const r = await fs.writeFile({ path, data: await blobToBase64(blob.slice(0, PIECE)), directory, recursive: true });
+      for (let off = PIECE; off < blob.size; off += PIECE) {
+        await fs.appendFile({ path, data: await blobToBase64(blob.slice(off, off + PIECE)), directory });
+      }
       return { where, uri: r?.uri ?? null };
     } catch (e) { lastErr = e; }
   }

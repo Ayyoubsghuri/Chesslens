@@ -855,45 +855,41 @@ async function renderSoundtrack(tl: TL, music: boolean): Promise<AudioBuffer | n
     if (s.quality === 'blunder') events.push({ t: s.slideEnd + 0.12, play: (ctx, out, t) => scheduleSound(ctx, out, 'blunder', t, 0.7) });
   }
 
-  // Render in short chunks (each with room for the last sounds to ring out), two at a time, straight into ONE buffer.
-  // (All chunks at once = one audio thread each and several copies of the whole track: phones ran out of memory.)
-  const CHUNK = 4, TAIL = 3;
-  const mixed: AudioBuffer = new AudioBuffer({ numberOfChannels: 2, length: len, sampleRate: SR });
-  const mixL = mixed.getChannelData(0), mixR = mixed.getChannelData(1);
-  const chunks: number[] = [];
-  for (let c0 = 0; c0 < tl.total; c0 += CHUNK) chunks.push(c0);
-  const renderChunk = async (c0: number) => {
-    const evs = events.filter((e) => e.t >= c0 && e.t < c0 + CHUNK);
-    if (!evs.length) return;
-    const start = Math.floor(c0 * SR);
-    const n = Math.min(Math.ceil((CHUNK + TAIL) * SR), len - start);
-    if (n <= 0) return;
-    const ctx: OfflineAudioContext = new OAC(2, n, SR);
-    for (const e of evs) e.play(ctx, ctx.destination, Math.max(0, e.t - start / SR));
-    const buf: AudioBuffer = await ctx.startRendering();
-    const L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L;
-    for (let i = 0; i < L.length; i++) { mixL[start + i] += L[i]; mixR[start + i] += R[i]; }
+  // ONE offline render (like before), but the sounds are added a few seconds ahead of time while it runs
+  // (suspend/resume). Only a few nodes are alive at any moment, so it is fast, and it uses a single audio
+  // renderer and a single buffer, which phones handle well.
+  const ctx: OfflineAudioContext = new OAC(2, len, SR);
+  const master = ctx.createDynamicsCompressor();
+  master.threshold.value = -12; master.ratio.value = 4;
+  const out = ctx.createGain(); out.gain.value = 0.85;
+  master.connect(out).connect(ctx.destination);
+  events.sort((x, y) => x.t - y.t);
+  const CHUNK = 2, AHEAD = 0.5;
+  let ei = 0;
+  const addUntil = (tEnd: number) => {
+    while (ei < events.length && events[ei].t < tEnd) {
+      const e = events[ei++];
+      try { e.play(ctx, master, Math.max(e.t, 0)); } catch { /* skip a sound rather than fail */ }
+    }
   };
-  let next = 0;
-  const worker = async () => { while (next < chunks.length) await renderChunk(chunks[next++]); };
-  await Promise.all([worker(), worker()]);
-
-  // master, in place: a compressor (threshold -12 dB, ratio 4) and gain, then never clip
-  const thr = Math.pow(10, -12 / 20), atk = 1 - Math.exp(-1 / (0.003 * SR)), rel = 1 - Math.exp(-1 / (0.25 * SR));
-  let env = 0, peak = 0;
-  for (let i = 0; i < len; i++) {
-    const lv = Math.max(Math.abs(mixL[i]), Math.abs(mixR[i]));
-    env += (lv > env ? atk : rel) * (lv - env);
-    const g = (env > thr ? Math.pow(env / thr, 1 / 4 - 1) : 1) * 0.85;
-    mixL[i] *= g; mixR[i] *= g;
-    const o = Math.max(Math.abs(mixL[i]), Math.abs(mixR[i]));
-    if (o > peak) peak = o;
+  addUntil(CHUNK);
+  const quantum = 128 / SR;
+  for (let c0 = CHUNK; c0 < tl.total; c0 += CHUNK) {
+    const at = Math.floor((c0 - AHEAD) / quantum) * quantum;
+    if (at <= 0 || at >= len / SR) continue;
+    const cEnd = c0 + CHUNK;
+    ctx.suspend(at).then(() => { addUntil(cEnd); return ctx.resume(); }).catch(() => { /* keep going */ });
   }
+  const done: AudioBuffer = await ctx.startRendering();
+  addUntil(Infinity); // (nothing left normally)
+  // never clip: bring loud peaks just under full scale (in place, no copy)
+  let peak = 0;
+  for (let ch = 0; ch < done.numberOfChannels; ch++) { const d = done.getChannelData(ch); for (let i = 0; i < d.length; i++) { const v = Math.abs(d[i]); if (v > peak) peak = v; } }
   if (peak > 0.89) {
     const k = 0.89 / peak;
-    for (let i = 0; i < len; i++) { mixL[i] *= k; mixR[i] *= k; }
+    for (let ch = 0; ch < done.numberOfChannels; ch++) { const d = done.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] *= k; }
   }
-  return mixed;
+  return done;
 }
 
 let noiseB: AudioBuffer | null = null;
@@ -946,6 +942,12 @@ async function pickCodec(): Promise<{ codec: string; muxer: 'avc' | 'vp9' } | nu
 }
 
 /** Renders the whole game. `onProgress(0..1)`. */
+export const STAGE_KEY = 'chesslens:video-stage';
+/** Remembers the step a video is at (cleared when it ends), so a crash can be reported on the next try. */
+export function videoStage(stage: string | null) {
+  try { if (stage) localStorage.setItem(STAGE_KEY, stage); else localStorage.removeItem(STAGE_KEY); } catch { /* ignore */ }
+}
+
 export async function renderGameVideo(a: AnalysisResult, opt: VideoOptions, onProgress?: (f: number) => void): Promise<VideoResult> {
   if (!a.moves.length) throw new Error('This game has no moves.');
   const [pieces, icons] = await Promise.all([loadPieces(), loadIcons()]);
@@ -974,6 +976,7 @@ export async function renderGameVideo(a: AnalysisResult, opt: VideoOptions, onPr
 
   onProgress?.(0.01);
   let audio: AudioBuffer | null = null;
+  videoStage(`making the sound (${Math.round(tl.total)} s)`);
   try { audio = await renderSoundtrack(tl, opt.music !== false); } catch { audio = null; }
 
   const codec = await pickCodec();
@@ -993,6 +996,7 @@ export async function renderGameVideo(a: AnalysisResult, opt: VideoOptions, onPr
     if (acodec && audio) {
       const AE = (globalThis as any).AudioEncoder, AD = (globalThis as any).AudioData;
       const aenc = new AE({ output: (chunk: any, meta: any) => muxer.addAudioChunk(chunk, meta), error: (e: any) => { failure = e; } });
+      videoStage('encoding the sound');
       aenc.configure({ codec: acodec.codec, sampleRate: SR, numberOfChannels: 2, bitrate: 160_000 });
       const L = audio.getChannelData(0), R = audio.numberOfChannels > 1 ? audio.getChannelData(1) : L;
       const N = 4800;
@@ -1013,7 +1017,7 @@ export async function renderGameVideo(a: AnalysisResult, opt: VideoOptions, onPr
       output: (chunk: any, meta: any) => muxer.addVideoChunk(chunk, meta),
       error: (e: any) => { failure = e; },
     });
-    enc.configure({ codec: codec.codec, width: W, height: H, bitrate: 4_000_000, framerate: FPS, ...(codec.muxer === 'avc' ? { avc: { format: 'avc' } } : {}) });
+    enc.configure({ codec: codec.codec, width: W, height: H, bitrate: 2_500_000, framerate: FPS, ...(codec.muxer === 'avc' ? { avc: { format: 'avc' } } : {}) });
     for (let i = 0; i < frames; i++) {
       if (opt.signal?.aborted) { try { enc.close(); } catch { /* */ } throw abortErr(); }
       if (failure) throw failure;
@@ -1022,8 +1026,10 @@ export async function renderGameVideo(a: AnalysisResult, opt: VideoOptions, onPr
       enc.encode(vf, { keyFrame: i % (FPS * 2) === 0 });
       vf.close();
       while (enc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 4));
+      if (i % 150 === 0) videoStage(`drawing frame ${i} of ${frames}`);
       if (i % 10 === 0) { onProgress?.(0.02 + 0.98 * (i / frames)); await new Promise((r) => setTimeout(r, 0)); }
     }
+    videoStage('finishing the file');
     await enc.flush();
     if (failure) throw failure;
     enc.close();

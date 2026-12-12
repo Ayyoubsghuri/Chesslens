@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Film, Share2, X, Check, Loader2 } from 'lucide-react';
 import type { AnalysisResult, AnalyzedMove, MoveQuality } from '@/lib/types';
-import { renderGameVideo, videoFileName, type VideoResult } from '@/lib/game-video';
+import { renderGameVideo, videoFileName, videoStage, STAGE_KEY, type VideoResult } from '@/lib/game-video';
 import { saveFile, shareFile, isNative, type SavedFile } from '@/native';
 
 interface Props {
@@ -21,6 +21,8 @@ type Phase =
 /** App: "Save as video" — makes an MP4 of the whole game (moves, badges, eval bar, result) and saves it to the phone. */
 export function GameVideoSheet({ analysis, orientation, accuracy, qualityOf, onClose }: Props) {
   const [phase, setPhase] = useState<Phase>({ k: 'pick' });
+  // if the app closed in the middle of the last video, say where (helps find what went wrong on a phone)
+  const [lastCrash] = useState(() => { try { return localStorage.getItem(STAGE_KEY); } catch { return null; } });
   const [speed, setSpeed] = useState<'normal' | 'fast'>('normal');
   const [style, setStyle] = useState<'edit' | 'review'>('edit');
   const [music, setMusic] = useState(true);
@@ -38,16 +40,20 @@ export function GameVideoSheet({ analysis, orientation, accuracy, qualityOf, onC
     const ac = new AbortController();
     abort.current = ac;
     setPhase({ k: 'render', f: 0 });
+    videoStage('starting');
     try {
       const video = await renderGameVideo(analysis, { orientation, accuracy, qualityOf, speed, style, music, signal: ac.signal }, (f) => setPhase({ k: 'render', f }));
       const url = URL.createObjectURL(video.blob);
       urlRef.current = url;
       let saved: SavedFile | null = null, saveError: string | null = null;
       if (isNative()) {
+        videoStage(`saving (${Math.round(video.blob.size / 1e6)} MB)`);
         try { saved = await saveFile(video.blob, name(video)); } catch (e: any) { saveError = e?.message || 'Could not save the video.'; }
       }
+      videoStage(null);
       setPhase({ k: 'done', video, url, saved, saveError });
     } catch (e: any) {
+      videoStage(null);
       if (e?.name === 'AbortError') { onClose(); return; }
       setPhase({ k: 'error', msg: e?.message || 'Could not make the video.' });
     }
@@ -76,6 +82,9 @@ export function GameVideoSheet({ analysis, orientation, accuracy, qualityOf, onC
           )}
         </div>
 
+        {phase.k === 'pick' && lastCrash && (
+          <p className="mb-3 rounded-xl bg-amber-500/10 px-3 py-2 text-xs text-amber-200">The app closed during the last video ({lastCrash}).</p>
+        )}
         {phase.k === 'pick' && (
           <>
             <div className="mb-3 grid grid-cols-2 gap-2" role="group" aria-label="Style">
