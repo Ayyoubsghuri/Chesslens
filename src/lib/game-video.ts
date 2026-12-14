@@ -28,7 +28,20 @@ export interface VideoOptions {
   style?: 'edit' | 'review';
   /** Edit style: background beat (move sounds are always in). */
   music?: boolean;
+  /** The user's own sound (picked on the phone) instead of the built-in beat; moves land on its beat. */
+  sound?: CustomSound | null;
   signal?: AbortSignal;
+}
+
+export interface CustomSound { buffer: AudioBuffer; bpm: number; offset: number; name: string }
+
+/** Seconds per beat the moves land on: the user's sound's tempo (kept between 100 and 180 BPM), or the built-in beat. */
+function beatLength(opt: VideoOptions): number {
+  let bpm = opt.sound?.bpm ?? 0;
+  if (!(bpm > 0)) return BEAT;
+  while (bpm < 100) bpm *= 2;
+  while (bpm > 180) bpm /= 2;
+  return 60 / bpm;
 }
 
 export interface VideoResult { blob: Blob; mime: string; ext: 'mp4' | 'webm'; seconds: number }
@@ -150,6 +163,7 @@ const BEAT = 60 / BPM;
 const BIG: ReadonlySet<MoveQuality> = new Set(['brilliant', 'great', 'blunder', 'miss', 'mistake']);
 
 function buildTimeline(a: AnalysisResult, opt: VideoOptions) {
+  const BEAT = beatLength(opt);
   const fast = opt.speed === 'fast';
   const edit = opt.style !== 'review';
   const SLIDE = fast ? 0.22 : 0.3, HOLD = fast ? 0.33 : 0.62, EXTRA = fast ? 0.7 : 1.1;
@@ -189,7 +203,7 @@ function buildTimeline(a: AnalysisResult, opt: VideoOptions) {
     steps.push({ ...common, start: t, slideEnd: t + SLIDE, end: t + SLIDE + hold });
     t += SLIDE + hold;
   }
-  return { steps, introEnd: INTRO, outroStart: t, total: t + OUTRO, edit };
+  return { steps, introEnd: INTRO, outroStart: t, total: t + OUTRO, edit, beat: BEAT };
 }
 
 /* ───────────────────────────── drawing ───────────────────────────── */
@@ -722,7 +736,7 @@ function drawEditFrame(ctx: CanvasRenderingContext2D, t: number, a: AnalysisResu
 
   // intro: names, then 3 · 2 · 1 on the beats
   if (!step && t < tl.introEnd) {
-    const b = Math.floor(t / BEAT), f = t / BEAT - b;
+    const b = Math.floor(t / tl.beat), f = t / tl.beat - b;
     glowText(ctx, fitTextAt(ctx, `${nameOf('w')}  vs  ${nameOf('b')}`, 52, W - 60), W / 2, 210, 52, '#3ee8a8');
     if (b >= 1) glowText(ctx, String(4 - b), W / 2, H - 230, 130, '#ffffff', 1 + 0.4 * Math.exp(-f * 8));
   }
@@ -787,15 +801,37 @@ type SoundEvent = { t: number; play: (ctx: BaseAudioContext, dest: AudioNode, tt
  * because every node then lives for the whole video. So the timeline is cut into short chunks, each rendered on its
  * own (in parallel), mixed together, and passed once through the master compressor.
  */
-async function renderSoundtrack(tl: TL, music: boolean): Promise<AudioBuffer | null> {
+async function renderSoundtrack(tl: TL, music: boolean, sound?: CustomSound | null): Promise<AudioBuffer | null> {
   const OAC = (globalThis as any).OfflineAudioContext || (globalThis as any).webkitOfflineAudioContext;
   if (!OAC) return null;
   const len = Math.ceil(tl.total * SR);
   const events: SoundEvent[] = [];
+  const BEAT = tl.beat;
 
   const mateStep = tl.steps.find((s) => s.mate);
   const musicEnd = mateStep ? mateStep.slideEnd - BEAT : tl.total - BEAT * 2;
-  if (music && tl.edit) {
+  if (sound) {
+    // the user's sound: its first beat at 0:00 (so moves land on its beats), looped by whole bars if the game is
+    // longer, faded out at the end
+    events.push({ t: 0, play: (ctx, out, t) => {
+      const src = ctx.createBufferSource(); src.buffer = sound.buffer;
+      const bar = (60 / sound.bpm) * 4;
+      const usable = sound.buffer.duration - sound.offset;
+      if (usable < tl.total && usable >= bar) {
+        src.loop = true;
+        src.loopStart = sound.offset;
+        src.loopEnd = sound.offset + Math.floor(usable / bar) * bar;
+      }
+      const g = ctx.createGain();
+      const fade = Math.min(1.5, tl.total / 4);
+      g.gain.setValueAtTime(0.8, t);
+      g.gain.setValueAtTime(0.8, tl.total - fade);
+      g.gain.linearRampToValueAtTime(0.0001, tl.total);
+      src.connect(g).connect(out);
+      src.start(t, sound.offset);
+      src.stop(tl.total);
+    } });
+  } else if (music && tl.edit) {
     const BUS = 0.55;
     const drop = tl.steps[0]?.slideEnd ?? tl.introEnd;
     const hit = (t0: number, f0: number, f1: number, dur: number, gain: number, type: OscillatorType = 'sine', dist = false) =>
@@ -977,7 +1013,7 @@ export async function renderGameVideo(a: AnalysisResult, opt: VideoOptions, onPr
   onProgress?.(0.01);
   let audio: AudioBuffer | null = null;
   videoStage(`making the sound (${Math.round(tl.total)} s)`);
-  try { audio = await renderSoundtrack(tl, opt.music !== false); } catch { audio = null; }
+  try { audio = await renderSoundtrack(tl, opt.music !== false, opt.sound); } catch { audio = null; }
 
   const codec = await pickCodec();
   if (codec) {

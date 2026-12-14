@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Film, Share2, X, Check, Loader2 } from 'lucide-react';
+import { Film, Share2, X, Check, Loader2, Music } from 'lucide-react';
 import type { AnalysisResult, AnalyzedMove, MoveQuality } from '@/lib/types';
-import { renderGameVideo, videoFileName, videoStage, STAGE_KEY, type VideoResult } from '@/lib/game-video';
+import { renderGameVideo, videoFileName, videoStage, STAGE_KEY, type VideoResult, type CustomSound } from '@/lib/game-video';
+import { loadVideoSound, setVideoSound } from '@/lib/video-sound';
 import { saveFile, shareFile, isNative, type SavedFile } from '@/native';
 
 interface Props {
@@ -11,6 +12,8 @@ interface Props {
   qualityOf?: (m: AnalyzedMove) => MoveQuality;
   onClose: () => void;
 }
+
+const SOUND_MODE_KEY = 'chesslens:video-sound-mode';
 
 type Phase =
   | { k: 'pick' }
@@ -25,7 +28,29 @@ export function GameVideoSheet({ analysis, orientation, accuracy, qualityOf, onC
   const [lastCrash] = useState(() => { try { return localStorage.getItem(STAGE_KEY); } catch { return null; } });
   const [speed, setSpeed] = useState<'normal' | 'fast'>('normal');
   const [style, setStyle] = useState<'edit' | 'review'>('edit');
-  const [music, setMusic] = useState(true);
+  // background sound: the built-in beat, the user's own sound (picked from the phone), or none
+  const [soundMode, setSoundModeState] = useState<'beat' | 'mine' | 'off'>(() => {
+    try { const v = localStorage.getItem(SOUND_MODE_KEY); return v === 'mine' || v === 'off' ? v : 'beat'; } catch { return 'beat'; }
+  });
+  const setSoundMode = (m: 'beat' | 'mine' | 'off') => { setSoundModeState(m); try { localStorage.setItem(SOUND_MODE_KEY, m); } catch { /* ignore */ } };
+  const [mySound, setMySound] = useState<CustomSound | null>(null);
+  const [soundBusy, setSoundBusy] = useState(true);
+  const [soundError, setSoundError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    let alive = true;
+    loadVideoSound().then((s) => { if (alive) { setMySound(s); setSoundBusy(false); } });
+    return () => { alive = false; };
+  }, []);
+  async function pickSound(file: File | undefined) {
+    if (!file) return;
+    setSoundBusy(true); setSoundError(null);
+    try { setMySound(await setVideoSound(file)); setSoundMode('mine'); } catch (e: any) { setSoundError(e?.message || "Couldn't use that file."); }
+    setSoundBusy(false);
+  }
+  const useMine = soundMode === 'mine' && !!mySound;
+  const shownMode = style !== 'edit' && soundMode === 'beat' ? 'off' : soundMode;
+  const music = soundMode === 'beat';
   const abort = useRef<AbortController | null>(null);
   const urlRef = useRef<string | null>(null);
 
@@ -42,7 +67,7 @@ export function GameVideoSheet({ analysis, orientation, accuracy, qualityOf, onC
     setPhase({ k: 'render', f: 0 });
     videoStage('starting');
     try {
-      const video = await renderGameVideo(analysis, { orientation, accuracy, qualityOf, speed, style, music, signal: ac.signal }, (f) => setPhase({ k: 'render', f }));
+      const video = await renderGameVideo(analysis, { orientation, accuracy, qualityOf, speed, style, music, sound: useMine ? mySound : null, signal: ac.signal }, (f) => setPhase({ k: 'render', f }));
       const url = URL.createObjectURL(video.blob);
       urlRef.current = url;
       let saved: SavedFile | null = null, saveError: string | null = null;
@@ -100,20 +125,31 @@ export function GameVideoSheet({ analysis, orientation, accuracy, qualityOf, onC
                 ? 'A TikTok-style edit: the camera swings and zooms into every move on the beat, neon squares, shakes on captures, big BRILLIANT / BLUNDER / CHECKMATE moments. With move, capture and checkmate sounds.'
                 : 'Every move with its badge, the eval bar and the best move on mistakes, with move sounds. Ends on the result and accuracies.'}
             </p>
-            {style === 'edit' && (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={music}
-                onClick={() => setMusic(!music)}
-                className="mb-3 flex w-full items-center justify-between rounded-2xl bg-ink-800 px-3.5 py-2.5 text-sm font-semibold text-ink-100"
-              >
-                Background beat
-                <span className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${music ? 'bg-brand-500' : 'bg-ink-600'}`}>
-                  <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${music ? 'left-[22px]' : 'left-0.5'}`} />
-                </span>
-              </button>
-            )}
+            <div className="mb-3 rounded-2xl bg-ink-800 p-2.5">
+              <div className="mb-2 flex items-center gap-2 px-1 text-sm font-semibold text-ink-100"><Music size={15} className="text-brand-400" /> Sound</div>
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Sound">
+                {([['beat', 'Beat'], ['mine', 'My sound'], ['off', 'None']] as const)
+                  .filter(([k]) => style === 'edit' || k !== 'beat')
+                  .map(([k, label]) => (
+                    <button
+                      key={k}
+                      onClick={() => { if (k === 'mine' && !mySound) fileRef.current?.click(); else setSoundMode(k); }}
+                      className={`h-9 rounded-full text-xs font-bold ${(shownMode === k && (k !== 'mine' || mySound)) ? 'bg-brand-500 text-ink-950' : 'bg-ink-700 text-ink-300'}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+              </div>
+              {soundMode === 'mine' && mySound && (
+                <div className="mt-2 flex items-center gap-2 px-1 text-xs text-ink-300">
+                  <span className="min-w-0 flex-1 truncate">{mySound.name} · {Math.round(mySound.bpm)} BPM, moves on its beat</span>
+                  <button onClick={() => fileRef.current?.click()} className="shrink-0 font-bold text-brand-400">Change</button>
+                </div>
+              )}
+              {soundBusy && <div className="mt-2 flex items-center gap-2 px-1 text-xs text-ink-400"><Loader2 size={12} className="animate-spin" /> Reading the sound…</div>}
+              {soundError && <p className="mt-2 px-1 text-xs text-red-300">{soundError}</p>}
+              <input ref={fileRef} type="file" accept="audio/*,video/*" className="hidden" onChange={(e) => { void pickSound(e.target.files?.[0]); e.target.value = ''; }} />
+            </div>
             <div className="mb-4 flex gap-2" role="group" aria-label="Speed">
               {(['normal', 'fast'] as const).map((s) => (
                 <button key={s} onClick={() => setSpeed(s)} className={`h-10 flex-1 rounded-full text-sm font-bold ${speed === s ? 'bg-brand-500 text-ink-950' : 'bg-ink-800 text-ink-300'}`}>
@@ -121,7 +157,7 @@ export function GameVideoSheet({ analysis, orientation, accuracy, qualityOf, onC
                 </button>
               ))}
             </div>
-            <button onClick={start} className="btn-primary h-12 w-full justify-center text-base">
+            <button onClick={start} disabled={soundBusy && soundMode === 'mine'} className="btn-primary h-12 w-full justify-center text-base disabled:opacity-50">
               <Film size={18} /> Make video
             </button>
           </>
