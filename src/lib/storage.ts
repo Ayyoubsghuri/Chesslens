@@ -1,6 +1,6 @@
 import type { AnalysisResult, ImportedGame, Settings } from './types';
 import { markGameSacrifices, markChesscomBrilliants } from './analysis';
-import { isNeon } from '@/skin';
+import { appRules as isNeon } from '@/skin';
 
 const GAME_KEY = 'chesslens:games';
 const ANALYSIS_KEY = 'chesslens:analyses';

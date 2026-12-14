@@ -128,6 +128,7 @@ export function brilliantSacrifice(
     let tradedBack = false;
     /** value of the piece the opponent took on its first reply */
     let firstTaken = 0;
+    let alreadyLost = false;
     for (const uci of pv) {
       const m = playUci(chess, uci);
       if (!m) break;
@@ -139,6 +140,9 @@ export function brilliantSacrifice(
         if (played === 1 && m.captured && VALUES[m.captured as keyof typeof VALUES] >= 3 && diff <= -2) {
           gaveValuable = true;
           firstTaken = VALUES[m.captured as keyof typeof VALUES];
+          // App: was that piece already lost BEFORE the move (e.g. a knight fork of king and rook, so the king must
+          // move and the rook goes)? Then the move gave nothing up: not a sacrifice (unless it leads to mate).
+          if (settleCaptures && alreadyHanging(fenBefore, m.to, color)) alreadyLost = true;
         }
         lowPoint = Math.min(lowPoint, diff);
       } else {
@@ -166,6 +170,7 @@ export function brilliantSacrifice(
     }
     if (played < 2 || !gaveValuable || lowPoint > -2 || tradedBack) return null;
     if (mated || moverMates) return 'mate';
+    if (alreadyLost) return null;
     if (net >= 1) return 'material';
     if (net <= -1 && winAfter >= minPositionWin) return 'position';
     return null;
@@ -204,4 +209,52 @@ export function leavesPieceEnPrise(fenBefore: string, playedUci: string, color: 
   } catch {
     return false;
   }
+}
+
+/**
+ * True if `color`'s piece on `sq` could already be won by the opponent before the move: attacked, and either not
+ * defended or attacked by a cheaper piece.
+ */
+function alreadyHanging(fenBefore: string, sq: string, color: PieceColor): boolean {
+  try {
+    const chess = new Chess(fenBefore);
+    const piece = chess.get(sq as any);
+    if (!piece || piece.color !== color) return false;
+    const enemy: PieceColor = color === 'w' ? 'b' : 'w';
+    const enemyAttackers = attackersOf(chess, sq, enemy);
+    if (!enemyAttackers.length) return false;
+    const value = VALUES[piece.type as keyof typeof VALUES];
+    // (a king can only take an undefended piece: count it as the most expensive attacker)
+    const cheapest = Math.min(...enemyAttackers.map((t) => (t === 'k' ? 100 : VALUES[t as keyof typeof VALUES])));
+    const defended = attackersOf(chess, sq, color).length > 0;
+    return !defended || cheapest < value;
+  } catch {
+    return false;
+  }
+}
+
+/** Types of `by`'s pieces that attack `sq` (pawns, knights, king, and sliders with a clear line). */
+function attackersOf(chess: Chess, sq: string, by: PieceColor): string[] {
+  const f = sq.charCodeAt(0) - 97, r = Number(sq[1]) - 1;
+  const at = (ff: number, rr: number) => (ff < 0 || ff > 7 || rr < 0 || rr > 7 ? null : chess.get((String.fromCharCode(97 + ff) + (rr + 1)) as any) || null);
+  const out: string[] = [];
+  const pawnDir = by === 'w' ? -1 : 1; // a white pawn attacks upward, so it sits one rank below
+  for (const df of [-1, 1]) { const p = at(f + df, r + pawnDir); if (p && p.color === by && p.type === 'p') out.push('p'); }
+  for (const [df, dr] of [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]]) {
+    const p = at(f + df, r + dr); if (p && p.color === by && p.type === 'n') out.push('n');
+  }
+  for (let df = -1; df <= 1; df++) for (let dr = -1; dr <= 1; dr++) {
+    if (!df && !dr) continue;
+    const p = at(f + df, r + dr); if (p && p.color === by && p.type === 'k') out.push('k');
+    const diag = df !== 0 && dr !== 0;
+    for (let k = 1; k < 8; k++) {
+      const ff = f + df * k, rr = r + dr * k;
+      if (ff < 0 || ff > 7 || rr < 0 || rr > 7) break;
+      const q = at(ff, rr);
+      if (!q) continue;
+      if (q.color === by && (q.type === 'q' || (diag ? q.type === 'b' : q.type === 'r'))) out.push(q.type);
+      break;
+    }
+  }
+  return out;
 }
