@@ -5,7 +5,7 @@ import { getMoveHistory } from './pgn';
 import { BookWalker } from './openings';
 import { detectSacrifice, brilliantSacrifice, leavesPieceEnPrise } from './sacrifice';
 import { markOnlyMoves } from './only-move';
-import { isNeon } from '@/skin';
+import { appRules as isNeon } from '@/skin';
 import { accuracyFromLosses, moveLosses } from './accuracy-model';
 
 /**
