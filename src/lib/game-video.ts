@@ -158,7 +158,7 @@ function sanOf(fen: string, uci: string): string | null {
 const SHOW_BEST: ReadonlySet<MoveQuality> = new Set(['inaccuracy', 'mistake', 'miss', 'blunder']);
 
 /** Edit style: moves land on the beat. */
-export const BPM = 128;
+export const BPM = 138;
 const BEAT = 60 / BPM;
 const BIG: ReadonlySet<MoveQuality> = new Set(['brilliant', 'great', 'blunder', 'miss', 'mistake']);
 
@@ -852,7 +852,7 @@ async function renderSoundtrack(tl: TL, music: boolean, sound?: CustomSound | nu
       } });
     const bell = (t0: number, freq: number) =>
       events.push({ t: t0, play: (ctx, bus, t) => {
-        for (const [mul, gn] of [[1, 0.09], [1.48, 0.06]] as const) {
+        for (const [mul, gn] of [[1, 0.32], [1.48, 0.22]] as const) {
           const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = freq * mul;
           const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq * 1.2; f.Q.value = 3;
           const g = ctx.createGain(); g.gain.setValueAtTime(gn * BUS, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
@@ -860,10 +860,45 @@ async function renderSoundtrack(tl: TL, music: boolean, sound?: CustomSound | nu
         }
       } });
     const S16 = BEAT / 4;
+    // Dark phonk in A minor (phrygian): a deep 808 that slides, hard kick, clap, hats, and a cowbell riff.
     const KICK = [1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1];
-    const BASS = [55, 55, 43.65, 49]; // A, A, F, G (one per bar)
+    // 808: [16th step, note Hz, length in 16ths] per bar, over 4 bars (F F E A, with a few pickups)
+    const B808: [number, number, number][][] = [
+      [[0, 43.65, 6], [6, 43.65, 4], [10, 43.65, 6]],
+      [[0, 43.65, 6], [6, 43.65, 4], [10, 49, 6]],
+      [[0, 41.2, 6], [6, 41.2, 4], [10, 41.2, 4], [14, 43.65, 2]],
+      [[0, 55, 6], [6, 55, 4], [10, 51.91, 3], [13, 49, 3]],
+    ];
     const NOTE = (m: number) => 440 * Math.pow(2, m / 12);
-    const MEL = [12, null, 15, null, 12, 7, null, 10, 12, null, 15, 17, 15, null, 12, 10] as (number | null)[];
+    // cowbell riff (semitones from A4): A Bb A . F E . E F . D . E . . .
+    const MEL = [12, null, 13, null, 12, null, 8, 7, null, 7, 8, null, 5, null, 7, null] as (number | null)[];
+    const MEL2 = [12, null, 13, null, 15, null, 13, 12, null, 8, 7, null, 8, null, 13, null] as (number | null)[];
+    const sub = (t0: number, freq: number, dur: number) =>
+      events.push({ t: t0, play: (ctx, bus, t) => {
+        // a long, heavy 808: punchy start (pitch drops in from above), held, then let go; a little drive for grit
+        const o = ctx.createOscillator(); o.type = 'sine';
+        o.frequency.setValueAtTime(freq * 2.2, t); o.frequency.exponentialRampToValueAtTime(freq, t + 0.045);
+        const ws = ctx.createWaveShaper(); ws.curve = distCurve();
+        const pre = ctx.createGain(); pre.gain.value = 0.55;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.4 * BUS, t + 0.006);
+        g.gain.setValueAtTime(0.4 * BUS, t + dur * 0.7); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o.connect(pre).connect(ws).connect(g).connect(bus); o.start(t); o.stop(t + dur + 0.02);
+      } });
+    // dark pad: a held chord per bar over the 808 (F, F, E, A minor), detuned saws through a low-pass
+    const CHORDS = [[-16, -12, -9], [-16, -12, -9], [-17, -14, -10], [-12, -9, -5]]; // semitones from A4
+    const pad = (t0: number, notes: number[], dur: number) =>
+      events.push({ t: t0, play: (ctx, bus, t) => {
+        const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 1400; f.Q.value = 0.7;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.11 * BUS, t + 0.08);
+        g.gain.setValueAtTime(0.11 * BUS, t + dur - 0.12); g.gain.linearRampToValueAtTime(0.0001, t + dur);
+        f.connect(g).connect(bus);
+        for (const m of notes) for (const det of [-7, 7]) {
+          const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = NOTE(m); o.detune.value = det;
+          o.connect(f); o.start(t); o.stop(t + dur + 0.02);
+        }
+      } });
     const total16 = Math.floor(musicEnd / S16);
     for (let i = 0; i < total16; i++) {
       const t = i * S16, pos = i % 16, bar = Math.floor(i / 16);
@@ -872,13 +907,15 @@ async function renderSoundtrack(tl: TL, music: boolean, sound?: CustomSound | nu
         if (pos % 2 === 0) nz(t, 'highpass', 8000, 0.04, 0.12 + 0.3 * (t / drop));
         continue;
       }
-      if (KICK[pos]) hit(t, 160, 42, 0.42, 0.9);
-      if (pos === 4 || pos === 12) { nz(t, 'bandpass', 1500, 0.18, 0.55); nz(t + 0.012, 'highpass', 3000, 0.12, 0.25); }
-      nz(t, 'highpass', 7500, pos % 4 === 2 ? 0.12 : 0.035, pos % 2 ? 0.12 : 0.2);
-      if (pos === 0 || pos === 8) hit(t, BASS[bar % 4] * 2, BASS[bar % 4], BEAT * 1.9, 0.5, 'sine', true);
-      const mel = MEL[pos];
-      if (mel != null && bar % 2 === 1) bell(t, NOTE(mel));
-      else if (mel != null && pos % 4 === 0) bell(t, NOTE(mel - 12) * 2);
+      if (pos === 0) pad(t, CHORDS[bar % 4], Math.min(16 * S16, musicEnd - t));
+      if (KICK[pos]) hit(t, 180, 45, 0.32, 0.7);
+      if (pos === 4 || pos === 12) { nz(t, 'bandpass', 1500, 0.18, 1.1); nz(t + 0.012, 'highpass', 3000, 0.12, 0.5); }
+      // hats, with a quick roll at the end of every 2nd bar
+      if (bar % 2 === 1 && pos >= 14) { nz(t, 'highpass', 7500, 0.03, 0.16); nz(t + S16 / 2, 'highpass', 7500, 0.03, 0.12); }
+      else nz(t, 'highpass', 7500, pos % 4 === 2 ? 0.12 : 0.035, pos % 2 ? 0.12 : 0.2);
+      for (const [step, hz, n16] of B808[bar % 4]) if (step === pos) sub(t, hz, n16 * S16);
+      const mel = (bar % 4 === 3 ? MEL2 : MEL)[pos];
+      if (mel != null) bell(t, NOTE(mel));
     }
     // crash on the drop
     nz(drop, 'highpass', 4000, 1.6, 0.35);
