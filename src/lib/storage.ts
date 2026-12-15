@@ -1,5 +1,5 @@
 import type { AnalysisResult, ImportedGame, Settings } from './types';
-import { markGameSacrifices, markChesscomBrilliants } from './analysis';
+import { markGameSacrifices, markChesscomBrilliants, markAppLabels } from './analysis';
 import { appRules as isNeon } from '@/skin';
 
 const GAME_KEY = 'chesslens:games';
@@ -63,7 +63,7 @@ export function loadAnalyses(): Record<string, AnalysisResult> {
       if (!entry.acpl) entry.acpl = { white: 0, black: 0 };
       if (typeof entry.greatMoves !== 'number') entry.greatMoves = 0;
       // Games analyzed before the "sacrifice that led to the game's checkmate" rule: label them now (labels only, no engine).
-      if (Array.isArray(entry.moves) && (markGameSacrifices(entry.moves) + (isNeon ? markChesscomBrilliants(entry.moves) : 0)) > 0) {
+      if (Array.isArray(entry.moves) && (markGameSacrifices(entry.moves) + (isNeon ? markChesscomBrilliants(entry.moves) + markAppLabels(entry.moves) : 0)) > 0) {
         entry.brilliantMoves = entry.moves.filter((m) => m.quality === 'brilliant').length;
       }
 

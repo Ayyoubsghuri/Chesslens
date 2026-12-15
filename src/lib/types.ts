@@ -22,7 +22,10 @@ export type MoveQuality =
   | 'inaccuracy'
   | 'mistake'
   | 'blunder'
-  | 'miss';
+  | 'miss'
+  | 'interesting' // !?  a tricky, speculative move that sets a trap, though not the engine's best (app)
+  | 'forced'      // □   the only legal move (app)
+  | 'novelty';    // N   the first sound move out of known opening theory (app)
 
 export interface OpeningInfo {
   eco: string;
