@@ -57,6 +57,8 @@ interface ExploreReview {
   winPercentLoss?: number | null;
   isBest?: boolean;
   bestMoveUci?: string | null;
+  /** the engine's evaluation after the move (drives the eval bar while exploring) */
+  evalAfter?: EngineEval | null;
 }
 
 /** One free move made while exploring, plus its (possibly still-loading) engine review. Forms an undo/redo stack. */
@@ -737,6 +739,11 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
   const exploreFen = currentExploreStep?.fenAfter ?? null;
   const exploreLastMove = currentExploreStep ? { from: currentExploreStep.from, to: currentExploreStep.to } : null;
   const exploreReview = currentExploreStep?.review ?? null;
+  // eval bar: while exploring, the newest of your moves the engine has already looked at (the game move before that)
+  const barEval: EngineEval | null = (() => {
+    for (let i = exploreSteps.length - 1; i >= 0; i--) { const ev = exploreSteps[i].review.evalAfter; if (ev) return ev; }
+    return move?.evalAfter ?? null;
+  })();
   const canExploreUndo = exploreSteps.length > 0;
   const canExploreRedo = redoSteps.length > 0;
   exploreArr.current = exploreSteps;
@@ -780,6 +787,7 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
         winPercentLoss,
         isBest,
         bestMoveUci: evalBefore.bestMove,
+        evalAfter,
       });
     } catch {
       updateStepReview(step.id, { status: 'error', san: step.san, color: step.color });
@@ -1648,7 +1656,7 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
           <div className="flex flex-col gap-2 shrink-0">
             {!isWide && <PlayerBar name={topName} color={topColor} fen={fen} />}
             <div className="flex items-stretch gap-2">
-              <EvalBar evaluation={move?.evalAfter ?? null} override={bestPreview?.evalInfo ?? null} orientation={orientation} height={theaterBoardPx} />
+              <EvalBar evaluation={barEval} override={bestPreview?.evalInfo ?? null} orientation={orientation} height={theaterBoardPx} />
               <div style={{ width: theaterBoardPx }}>{renderBoard(theaterBoardPx)}</div>
             </div>
             {!isWide && <PlayerBar name={bottomName} color={bottomColor} fen={fen} />}
@@ -1911,7 +1919,20 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
         >
           <MobileMoveStrip moves={moves} currentIndex={currentIndex} onSelect={onIndexChange} flat />
           <div className="shrink-0 px-3 py-1.5" style={{ minHeight: BUBBLE }}>
-            {!isExploring && move && moveMeta ? (
+            {isExploring && exploreQuality && currentExploreStep ? (
+              // your own move, reviewed like a game move
+              <CoachBubble
+                compact
+                bubbleOnly
+                san={currentExploreStep.san}
+                quality={exploreQuality}
+                color={QUALITY_META[exploreQuality].color}
+                evalText={exploreReview?.evalAfter ? formatEval(exploreReview.evalAfter) : null}
+                moveKey={100000 + currentExploreStep.id}
+              />
+            ) : isExploring && currentExploreStep && exploreReview?.status === 'loading' ? (
+              <p className="flex h-full items-center gap-2 px-2 text-sm text-ink-300"><span className="h-3 w-3 animate-spin rounded-full border-2 border-brand-400 border-t-transparent" /> Checking {currentExploreStep.san}…</p>
+            ) : !isExploring && move && moveMeta ? (
               <CoachBubble
                 compact
                 bubbleOnly
@@ -1927,7 +1948,7 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
             )}
           </div>
           <div className="shrink-0">
-            <EvalBar evaluation={move?.evalAfter ?? null} override={bestPreview?.evalInfo ?? null} orientation={orientation} horizontal />
+            <EvalBar evaluation={barEval} override={bestPreview?.evalInfo ?? null} orientation={orientation} horizontal />
           </div>
           {isNeon && <EngineLines fen={fen} />}
           <div className="mx-auto shrink-0" style={{ width: boardPx }}>{renderBoard(boardPx)}</div>
@@ -2075,12 +2096,12 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
         {/* Mobile: row runs edge to edge (cancels the page's px-4). Desktop: unchanged. */}
         <div className="flex justify-center items-stretch gap-1.5 sm:gap-2 -mx-4 w-[calc(100%+2rem)] lg:mx-0 lg:w-full">
           <div className="hidden lg:flex">
-            <EvalBar evaluation={move?.evalAfter ?? null} override={bestPreview?.evalInfo ?? null} orientation={orientation} height={boardSize} />
+            <EvalBar evaluation={barEval} override={bestPreview?.evalInfo ?? null} orientation={orientation} height={boardSize} />
           </div>
           <div ref={boardColRef} className="flex flex-col gap-1.5 flex-1 min-w-0" style={{ maxWidth: boardMaxSize }}>
             {/* Mobile: eval bar sits on top, above the players and board */}
             <div className="lg:hidden">
-              <EvalBar evaluation={move?.evalAfter ?? null} override={bestPreview?.evalInfo ?? null} orientation={orientation} horizontal />
+              <EvalBar evaluation={barEval} override={bestPreview?.evalInfo ?? null} orientation={orientation} horizontal />
             </div>
             <PlayerBar name={topName} color={topColor} fen={fen} />
             {renderBoard(boardMaxSize)}
