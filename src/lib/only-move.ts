@@ -1,6 +1,23 @@
 import { Chess } from 'chess.js';
 import type { AnalyzedMove, EngineEval } from './types';
 import { analyzeSecondBest, evalToWinChance } from './engine';
+import { appRules } from '@/skin';
+
+const VAL: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+/** App: taking a piece that is simply free (undefended, or worth more than the taker) is obvious, not "great". */
+function grabsFreePiece(fen: string, san: string): boolean {
+  try {
+    const c = new Chess(fen);
+    const mv = c.move(san);
+    if (!mv?.captured || VAL[mv.captured] < 3) return false;
+    if (VAL[mv.captured] > VAL[mv.piece] + 1) return true;
+    // undefended: the opponent cannot take back on that square
+    return !c.moves({ verbose: true }).some((r) => r.to === mv.to);
+  } catch {
+    return false;
+  }
+}
 
 /** The 2nd-best move must be worth at least this many win% less than the best move. */
 const MIN_GAP = 15;
@@ -53,6 +70,7 @@ export async function markOnlyMoves(
       const to = destination(m.fenBefore, m.san);
       if (to && to === destination(prev.fenBefore, prev.san)) return false;
     }
+    if (appRules && grabsFreePiece(m.fenBefore, m.san)) return false;
     return true;
   });
   if (candidates.length === 0) return;

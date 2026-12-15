@@ -150,7 +150,9 @@ export function brilliantSacrifice(
         // "won back more": the piece taken right back must be worth MORE than the one given (a knight given to take a
         // rook). A rook given and a rook taken back is a plain trade, even when some pawn was picked up before it.
         const wonBackMore = winBackCounts && diff >= 1 && m.captured !== undefined && VALUES[m.captured as keyof typeof VALUES] > firstTaken;
-        if (played === 2 && gaveValuable && diff > -2 && !wonBackMore && !chess.isCheckmate()) tradedBack = true;
+        // App: only a piece of about the same value taken back is a trade (a pawn picked up after a bishop is not)
+        const sameBack = !settleCaptures || (m.captured !== undefined && VALUES[m.captured as keyof typeof VALUES] >= firstTaken - 1);
+        if (played === 2 && gaveValuable && diff > -2 && !wonBackMore && sameBack && !chess.isCheckmate()) tradedBack = true;
       }
       if (chess.isCheckmate()) { mated = chess.turn() !== color; break; }
     }

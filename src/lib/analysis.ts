@@ -258,7 +258,7 @@ export async function analyzeGame(
   // Sacrifices that led to the game's checkmate (the engine's short line may not see the mate yet).
   markGameSacrifices(analyzed);
   // App: Chess.com's wider brilliant rule (labels only).
-  if (isNeon) markChesscomBrilliants(analyzed);
+  if (isNeon) { markChesscomBrilliants(analyzed); markAppLabels(analyzed); }
 
   return analyzed;
 }
@@ -414,6 +414,60 @@ function appBrilliant(m: AnalyzedMove): boolean {
     if (!mating && winAfter < 60) return false;
     const reply = m.evalAfter.bestMove ?? m.evalAfter.continuation.split(/\s+/)[0];
     return leavesPieceEnPrise(m.fenBefore, played.from + played.to + (played.promotion ?? ''), m.color, reply);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * App only — extra annotation labels (labels only: accuracy never reads them):
+ *   □  forced      the only legal move
+ *   ?□ forcedLoss  the only legal move, and the position is lost (every move loses)
+ *   !? interesting not the engine's top move and a little worse, but it sets a real trap: it offers a piece that the
+ *                  opponent must not take, or makes a sacrifice that is sound enough to play
+ *   N  novelty     the first sound move after the game leaves known opening theory (when there was some theory)
+ * Returns how many moves changed.
+ */
+export function markAppLabels(moves: AnalyzedMove[]): number {
+  let changed = 0;
+  const set = (m: AnalyzedMove, q: MoveQuality) => { if (m.quality !== q) { m.quality = q; changed++; } };
+  let bookPlies = 0;
+  let noveltyDone = false;
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    if (m.quality === 'book') { bookPlies++; continue; }
+    let legal = 2;
+    try { legal = new Chess(m.fenBefore).moves().length; } catch { /* keep */ }
+    if (legal === 1) {
+      // ?□ when the only move leaves the mover lost (no move could save it), □ otherwise
+      const lost = !!m.evalAfter && winPercentFor(m.evalAfter, m.color) < 10;
+      set(m, lost ? 'forcedLoss' : 'forced');
+      continue;
+    }
+    // novelty: the first move out of theory, after at least 3 moves each of known theory, if it is sound
+    if (!noveltyDone && bookPlies >= 6 && i > 0 && moves[i - 1].quality === 'book') {
+      noveltyDone = true;
+      if (['best', 'excellent', 'good', 'great'].includes(m.quality)) { set(m, 'novelty'); continue; }
+    }
+    if (['good', 'excellent', 'inaccuracy'].includes(m.quality) && isInteresting(m)) set(m, 'interesting');
+  }
+  return changed;
+}
+
+function isInteresting(m: AnalyzedMove): boolean {
+  if (!m.evalBefore || !m.evalAfter || m.isBestMove) return false;
+  try {
+    const played = new Chess(m.fenBefore).move(m.san);
+    if (!played || played.promotion) return false;
+    const winBefore = winPercentFor(m.evalBefore, m.color);
+    const winAfter = winPercentFor(m.evalAfter, m.color);
+    const loss = winBefore - winAfter;
+    // a small price (not the best, not a real mistake), and the game is still fine for the mover
+    if (loss < 1 || loss > 9 || winAfter < 35) return false;
+    const uci = played.from + played.to;
+    const reply = m.evalAfter.bestMove ?? m.evalAfter.continuation.split(/\s+/)[0];
+    if (leavesPieceEnPrise(m.fenBefore, uci, m.color, reply)) return true;
+    return !!brilliantSacrifice(m.fenBefore, uci, m.evalAfter.continuation, m.color, false, winAfter, 10, 35, true, true);
   } catch {
     return false;
   }
