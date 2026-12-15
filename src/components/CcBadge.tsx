@@ -11,6 +11,7 @@ export const CC_META: Record<MoveQuality, { color: string; icon: any; symbol: st
   interesting:{ color: '#c070d8', icon: Star, symbol: '!?', label: 'Interesting' },
   forced:    { color: '#8b9aa5', icon: Star, symbol: '□', label: 'Forced' },
   novelty:   { color: '#3d8fd6', icon: Star, symbol: 'N', label: 'Novelty' },
+  forcedLoss:{ color: '#a0706c', icon: Star, symbol: '?□', label: 'Forced (lost)' },
   book:      { color: '#a88865', icon: BookOpen, symbol: '', label: 'Book' },
   inaccuracy:{ color: '#f7c045', icon: AlertCircle, symbol: '?!', label: 'Inaccuracy' },
   mistake:   { color: '#e58f2a', icon: AlertTriangle, symbol: '?', label: 'Mistake' },
@@ -22,7 +23,7 @@ export const CC_META: Record<MoveQuality, { color: string; icon: any; symbol: st
 export const CC_NOTABLE: ReadonlySet<MoveQuality> = new Set(['brilliant', 'great', 'interesting', 'novelty', 'inaccuracy', 'mistake', 'miss', 'blunder']);
 
 /** Every class gets its badge in the app's move list and strip. */
-export const CC_SHOWN: ReadonlySet<MoveQuality> = new Set(['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'miss', 'blunder', 'interesting', 'forced', 'novelty']);
+export const CC_SHOWN: ReadonlySet<MoveQuality> = new Set(['brilliant', 'great', 'best', 'excellent', 'good', 'book', 'inaccuracy', 'mistake', 'miss', 'blunder', 'interesting', 'forced', 'forcedLoss', 'novelty']);
 
 export const hexA = (hex: string, a: number) => {
   const n = parseInt(hex.slice(1), 16);

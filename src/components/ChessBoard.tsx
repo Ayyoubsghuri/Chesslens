@@ -62,6 +62,7 @@ const BADGE_META: Record<MoveQuality, { color: string; icon: any; symbol: string
   interesting:{ color: '#c070d8', icon: Star, symbol: '!?' },
   forced:    { color: '#8b9aa5', icon: Star, symbol: '□' },
   novelty:   { color: '#3d8fd6', icon: Star, symbol: 'N' },
+  forcedLoss:{ color: '#a0706c', icon: Star, symbol: '?□' },
   book:      { color: '#c9a96e', icon: BookOpen, symbol: '' },
   inaccuracy:{ color: '#f7c631', icon: AlertCircle, symbol: '?!' },
   mistake:   { color: '#ffa459', icon: AlertTriangle, symbol: '?' },

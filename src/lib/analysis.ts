@@ -422,6 +422,7 @@ function appBrilliant(m: AnalyzedMove): boolean {
 /**
  * App only — extra annotation labels (labels only: accuracy never reads them):
  *   □  forced      the only legal move
+ *   ?□ forcedLoss  the only legal move, and the position is lost (every move loses)
  *   !? interesting not the engine's top move and a little worse, but it sets a real trap: it offers a piece that the
  *                  opponent must not take, or makes a sacrifice that is sound enough to play
  *   N  novelty     the first sound move after the game leaves known opening theory (when there was some theory)
@@ -437,7 +438,12 @@ export function markAppLabels(moves: AnalyzedMove[]): number {
     if (m.quality === 'book') { bookPlies++; continue; }
     let legal = 2;
     try { legal = new Chess(m.fenBefore).moves().length; } catch { /* keep */ }
-    if (legal === 1) { set(m, 'forced'); continue; }
+    if (legal === 1) {
+      // ?□ when the only move leaves the mover lost (no move could save it), □ otherwise
+      const lost = !!m.evalAfter && winPercentFor(m.evalAfter, m.color) < 10;
+      set(m, lost ? 'forcedLoss' : 'forced');
+      continue;
+    }
     // novelty: the first move out of theory, after at least 3 moves each of known theory, if it is sound
     if (!noveltyDone && bookPlies >= 6 && i > 0 && moves[i - 1].quality === 'book') {
       noveltyDone = true;

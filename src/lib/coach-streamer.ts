@@ -142,6 +142,7 @@ export const REACT: Record<MoveQuality, string[]> = {
   interesting: ['{san}! Sneaky. Let us see if they fall for it.', 'Oh, {san}? Tricky.'],
   forced: ['{san}. Only move.', '{san}, forced.'],
   novelty: ['{san}. New move, out of the book!', '{san}. A novelty.'],
+  forcedLoss: ['{san}. Forced, and nothing saves it.'],
   book: [
     '{san}. Standard stuff.',
     '{san}, everybody knows this one.',
@@ -184,6 +185,7 @@ export const REACT_OPP: Record<MoveQuality, string[]> = {
   interesting: ['{san}. Tricky from them, careful.', 'They try {san}. Look for the trap.'],
   forced: ['{san}. They had no choice.'],
   novelty: ['{san}. They leave the book.'],
+  forcedLoss: ['{san}. They had no choice, and it is lost for them.'],
   book: ['{san}. They know the book.', '{san}. Standard.'],
   inaccuracy: ['{san}. A little loose from them.', 'They play {san}. Not the best, and we can use that.'],
   mistake: ['{san}. That is a mistake from them. Look for the punishment.', 'Oh, {san}? Now we are talking.'],

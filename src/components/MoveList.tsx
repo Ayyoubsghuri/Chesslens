@@ -22,6 +22,7 @@ const QUALITY_META: Record<MoveQuality, { color: string; bg: string; icon: any; 
   interesting:{ color: '#c070d8', bg: '#c070d820', icon: Sparkles, label: 'Interesting' },
   forced:    { color: '#8b9aa5', bg: '#8b9aa520', icon: Minus, label: 'Forced' },
   novelty:   { color: '#3d8fd6', bg: '#3d8fd620', icon: BookOpen, label: 'Novelty' },
+  forcedLoss:{ color: '#a0706c', bg: '#a0706c20', icon: Minus, label: 'Forced (lost)' },
   book:      { color: '#a88865', bg: '#a8886520', icon: BookOpen, label: 'Book' },
   inaccuracy:{ color: '#f7c631', bg: '#f7c63120', icon: AlertCircle, label: 'Inaccuracy' },
   mistake:   { color: '#ffa459', bg: '#ffa45920', icon: AlertTriangle, label: 'Mistake' },
