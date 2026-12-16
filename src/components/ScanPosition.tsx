@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Square } from 'chess.js';
 import { X, ImagePlus, Loader2, Download, RefreshCw, Pencil, Check, ChevronLeft, ChevronRight, Eraser, ScanLine } from 'lucide-react';
 import { ChessBoard } from '@/components/ChessBoard';
@@ -11,7 +11,9 @@ import {
 
 type Phase = 'check' | 'need' | 'downloading' | 'pick' | 'reading' | 'result' | 'error';
 
-const GLYPH: Record<string, string> = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟', k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+const PIECE_NAME: Record<string, string> = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
+const nameOf = (i: number) => `${'abcdefgh'[i % 8]}${8 - Math.floor(i / 8)}` as Square;
+const indexOf = (sq: string) => (8 - Number(sq[1])) * 8 + (sq.charCodeAt(0) - 97);
 const PALETTE = ['K', 'Q', 'R', 'B', 'N', 'P', 'k', 'q', 'r', 'b', 'n', 'p'];
 
 /** A legal start FEN for these squares, or why there is none. Picks the side to move when only one is possible. */
@@ -132,7 +134,7 @@ export function ScanPosition({ onClose }: { onClose: () => void }) {
     setUnsure((u) => u.filter((x) => x !== i));
   }
 
-  const order = view === 'white' ? [...Array(64).keys()] : [...Array(64).keys()].reverse();
+  const unsureLeft = unsure;
 
   return (
     <div className="fixed inset-0 z-[70] flex flex-col bg-ink-950 text-ink-100 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]" onClick={(e) => e.stopPropagation()}>
@@ -196,25 +198,30 @@ export function ScanPosition({ onClose }: { onClose: () => void }) {
 
             {editing ? (
               <>
-                {picture && <img src={picture} alt="Your picture" className="max-h-40 rounded-lg" />}
-                <div className="grid aspect-square w-full grid-cols-8 overflow-hidden rounded-md" style={{ maxWidth: boardPx }}>
-                  {order.map((i) => {
-                    const r = Math.floor(i / 8), c = i % 8, ch = squares[i];
-                    return (
-                      <button key={i} onClick={() => setPicked(i)}
-                        className={`relative flex items-center justify-center leading-none ${(r + c) % 2 ? 'bg-[#769656]' : 'bg-[#eeeed2]'} ${picked === i ? 'ring-4 ring-inset ring-brand-400' : unsure.includes(i) ? 'ring-2 ring-inset ring-orange-500' : ''}`}
-                        style={{ fontSize: boardPx / 10 }} aria-label={`${'abcdefgh'[c]}${8 - r}`}>
-                        {ch !== '1' && <span style={ch === ch.toUpperCase() ? { color: '#fff', textShadow: '0 0 2px #000, 0 0 1px #000' } : { color: '#111' }}>{GLYPH[ch]}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="text-center text-xs text-ink-400">{picked === null ? 'Tap a square, then the piece that belongs there.' : `Square ${'abcdefgh'[picked % 8]}${8 - Math.floor(picked / 8)}:`}{unsure.length > 0 && picked === null ? ' Orange squares are the ones the reader was not sure about.' : ''}</p>
+                {/* fixed height: the board below must not move when the picture finishes loading (taps would hit the wrong square) */}
+                {picture && <div className="flex h-40 w-full justify-center"><img src={picture} alt="Your picture" className="h-full rounded-lg object-contain" /></div>}
+                <ChessBoard
+                  key="edit"
+                  fen={`${placementOf(squares)} w - - 0 1`}
+                  orientation={view}
+                  size={boardPx}
+                  showCelebration={false}
+                  highlightSquare={picked !== null ? nameOf(picked) : null}
+                  arrows={null}
+                  onSquareClick={(sq) => setPicked(indexOf(sq))}
+                />
+                {unsureLeft.length > 0 && (
+                  <p className="text-center text-xs text-orange-300">Check {unsureLeft.map(nameOf).join(', ')}: the reader wasn't sure about {unsureLeft.length > 1 ? 'these squares' : 'this square'}.</p>
+                )}
+                <p className="text-center text-xs text-ink-400">{picked === null ? 'Tap a square, then the piece that belongs there.' : `Square ${nameOf(picked)}:`}</p>
                 {picked !== null && (
                   <div className="grid w-full grid-cols-7 gap-1.5">
                     {PALETTE.map((p) => (
-                      <button key={p} onClick={() => setSquare(picked, p)} className="flex h-11 items-center justify-center rounded-lg bg-[#eeeed2] text-3xl leading-none active:bg-[#cfcfb0]"
-                        style={p === p.toUpperCase() ? { color: '#fff', textShadow: '0 0 2px #000, 0 0 1px #000' } : { color: '#111' }}>{GLYPH[p]}</button>
+                      <button key={p} onClick={() => setSquare(picked, p)} className="flex h-11 items-center justify-center rounded-lg bg-ink-800 active:bg-ink-700" aria-label={PIECE_NAME[p.toLowerCase()] + (p === p.toUpperCase() ? ' (white)' : ' (black)')}>
+                        <span className="cg-wrap relative block h-9 w-9">
+                          {createElement('piece', { className: `${PIECE_NAME[p.toLowerCase()]} ${p === p.toUpperCase() ? 'white' : 'black'}`, style: { width: '100%', height: '100%' } })}
+                        </span>
+                      </button>
                     ))}
                     <button onClick={() => setSquare(picked, '1')} className="flex h-11 items-center justify-center rounded-lg bg-ink-800 text-ink-300 active:bg-ink-700" aria-label="Empty square"><Eraser size={20} /></button>
                   </div>
@@ -226,6 +233,7 @@ export function ScanPosition({ onClose }: { onClose: () => void }) {
                   <EvalBar evaluation={best ? ({ evaluation: best.evaluation, mate: best.mate } as any) : null} orientation={view} horizontal />
                 </div>
                 <ChessBoard
+                  key="play"
                   fen={fen}
                   orientation={view}
                   size={boardPx}
