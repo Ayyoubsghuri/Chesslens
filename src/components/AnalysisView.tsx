@@ -1454,6 +1454,10 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
                   {q === 'mistake' && <span className="text-[10px] font-bold text-white leading-none">?</span>}
                   {q === 'miss' && <XCircle size={12} className="text-white" />}
                   {q === 'blunder' && <span className="text-[9px] font-bold text-white leading-none">??</span>}
+                  {q === 'interesting' && <span className="text-[9px] font-bold text-white leading-none">!?</span>}
+                  {q === 'forced' && <span className="text-[11px] font-bold text-white leading-none">□</span>}
+                  {q === 'forcedLoss' && <span className="text-[9px] font-bold text-white leading-none">?□</span>}
+                  {q === 'novelty' && <span className="text-[10px] font-bold text-white leading-none">N</span>}
                 </div>
                 <span className="flex-1 text-left pl-4 text-sm font-bold font-mono" style={{ color: meta.color }}>{blackCount}</span>
               </div>
