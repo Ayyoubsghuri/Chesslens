@@ -5,8 +5,9 @@
  * a locator finds the board's four corners, then the board model reads all 64 squares and which side is
  * at the bottom. This is a port of chessimg2pos's own browser demo (web/index.html) and its legality step.
  *
- * The model files (~57 MB) are not in the APK: they are attached to the app's GitHub release and downloaded
- * once, the first time you scan, into the app's own storage.
+ * The model files (~57 MB) are downloaded once, the first time you scan:
+ * - in the app: from the APK's GitHub release into the app's own storage;
+ * - on the website: from the site itself (the build puts them in /scan/) into the browser's Cache Storage.
  */
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
@@ -14,20 +15,28 @@ import type * as OrtTypes from 'onnxruntime-web';
 import { isNative } from '@/native';
 
 type Ort = typeof OrtTypes;
+type Session = OrtTypes.InferenceSession;
 
-const BASE: string = (import.meta.env.VITE_SCAN_BASE as string | undefined) || '';
+const NATIVE = isNative();
+const BASE: string = (import.meta.env.VITE_SCAN_BASE as string | undefined) || (NATIVE ? '' : `${import.meta.env.BASE_URL || '/'}scan/`);
 const DIR = 'scan-v1';
-/** Release asset name -> rough size (for the progress bar). */
+const CACHE = 'chesslens-scan-v1';
+/** File name -> rough size (for the progress bar). */
 const FILES: [string, number][] = [
   ['scan-board.onnx', 31_905_440],
   ['scan-locator.onnx', 14_540_246],
   ['scan-ort.wasm', 11_246_032],
   ['scan-ort.mjs', 24_618],
 ];
-export const SCAN_DOWNLOAD_MB = Math.round(FILES.reduce((s, f) => s + f[1], 0) / 1e6);
+/** The runtime's small glue module is loaded by URL (not stored). */
+const STORED = NATIVE ? FILES : FILES.filter(([n]) => n !== 'scan-ort.mjs');
+export const SCAN_DOWNLOAD_MB = Math.round(STORED.reduce((s, f) => s + f[1], 0) / 1e6);
 
-/** Scan works where its files can be fetched: the app (from its release), or a build that sets VITE_SCAN_BASE. */
+/** Scan works where its files can be fetched: the app (from its release) or the website (from /scan/). */
 export const scanAvailable = () => !!BASE;
+
+const webUrl = (name: string) => new URL(BASE + name, location.href).href;
+const openCache = async () => { try { return 'caches' in window ? await caches.open(CACHE) : null; } catch { return null; } };
 
 async function localUri(name: string): Promise<string | null> {
   try {
@@ -36,21 +45,52 @@ async function localUri(name: string): Promise<string | null> {
   } catch { return null; }
 }
 
-/** True when every model file is already on the phone (or, on the web, nothing needs downloading). */
+async function have(name: string): Promise<boolean> {
+  if (NATIVE) return !!(await localUri(name));
+  const c = await openCache();
+  if (!c) return true; // no Cache Storage: files are fetched each time
+  return !!(await c.match(webUrl(name)));
+}
+
+/** True when every model file is already on this device. */
 export async function scanDownloaded(): Promise<boolean> {
-  if (!isNative()) return true;
-  for (const [n] of FILES) if (!(await localUri(n))) return false;
+  for (const [n] of STORED) if (!(await have(n))) return false;
   return true;
+}
+
+/** Website: fetch one file with progress into Cache Storage. */
+async function webDownload(name: string, onBytes: (b: number) => void) {
+  const r = await fetch(webUrl(name), { cache: 'no-store' });
+  if (!r.ok || !r.body) throw new Error(`${name}: HTTP ${r.status}`);
+  const reader = r.body.getReader();
+  const parts: Uint8Array[] = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    onBytes(got);
+  }
+  const blob = new Blob(parts as BlobPart[]);
+  if (blob.size < 10_000) throw new Error('The download was incomplete.');
+  const c = await openCache();
+  if (c) await c.put(webUrl(name), new Response(blob, { headers: { 'content-type': 'application/octet-stream' } }));
 }
 
 /** Download the model files once. `onProgress` gets 0..1. */
 export async function downloadScanFiles(onProgress: (f: number) => void): Promise<void> {
-  if (!isNative()) return;
-  const total = FILES.reduce((s, f) => s + f[1], 0);
+  const total = STORED.reduce((s, f) => s + f[1], 0);
   let done = 0;
-  try { await Filesystem.mkdir({ path: DIR, directory: Directory.Data, recursive: true }); } catch { /* already there */ }
-  for (const [name, size] of FILES) {
-    if (await localUri(name)) { done += size; onProgress(done / total); continue; }
+  if (NATIVE) { try { await Filesystem.mkdir({ path: DIR, directory: Directory.Data, recursive: true }); } catch { /* already there */ } }
+  for (const [name, size] of STORED) {
+    if (await have(name)) { done += size; onProgress(done / total); continue; }
+    if (!NATIVE) {
+      await webDownload(name, (b) => onProgress((done + Math.min(size, b)) / total));
+      done += size;
+      onProgress(done / total);
+      continue;
+    }
     const part = `${DIR}/${name}.part`;
     const h = await Filesystem.addListener('progress', (p) => {
       if (p.url.endsWith(name)) onProgress((done + Math.min(size, p.bytes)) / total);
@@ -72,45 +112,69 @@ export async function downloadScanFiles(onProgress: (f: number) => void): Promis
   }
 }
 
-/** Where the page can load a file from: the downloaded copy in the app, or BASE on the web. */
+/** Where the page can load a file from: the downloaded copy in the app, or the site. */
 async function fileUrl(name: string): Promise<string> {
-  if (!isNative()) return new URL(BASE + name, location.href).href;
+  if (!NATIVE) return webUrl(name);
   const uri = await localUri(name);
   if (!uri) throw new Error('Scan files are missing.');
   return new URL(Capacitor.convertFileSrc(uri), location.href).href;
 }
 
 async function fileBytes(name: string): Promise<ArrayBuffer> {
+  if (!NATIVE) {
+    const c = await openCache();
+    const hit = c ? await c.match(webUrl(name)) : undefined;
+    if (hit) return hit.arrayBuffer();
+  }
   const r = await fetch(await fileUrl(name));
   if (!r.ok) throw new Error(`Could not load ${name} (${r.status})`);
   return r.arrayBuffer();
 }
 
-let loading: Promise<{ ort: Ort; board: OrtTypes.InferenceSession; loc: OrtTypes.InferenceSession }> | null = null;
-
-function sessions() {
-  if (!loading) {
-    loading = (async () => {
+let runtimeP: Promise<Ort> | null = null;
+function runtime() {
+  if (!runtimeP) {
+    runtimeP = (async () => {
       const ort = await import('onnxruntime-web/wasm');
       ort.env.wasm.numThreads = 1;
       ort.env.wasm.wasmBinary = await fileBytes('scan-ort.wasm');
       // the runtime's glue module; it needs a real URL (it resolves paths against its own address)
       ort.env.wasm.wasmPaths = { mjs: await fileUrl('scan-ort.mjs') } as any;
-      const board = await ort.InferenceSession.create(await fileBytes('scan-board.onnx'));
-      const loc = await ort.InferenceSession.create(await fileBytes('scan-locator.onnx'));
-      return { ort: ort as unknown as Ort, board, loc };
+      return ort as unknown as Ort;
     })();
-    loading.catch(() => { loading = null; });
+    runtimeP.catch(() => { runtimeP = null; });
   }
-  return loading;
+  return runtimeP;
+}
+
+/**
+ * The app keeps both models loaded between scans. The website (iPhone home-screen apps have little memory)
+ * loads one model at a time and frees it right after: slower, but needs about a third less memory.
+ */
+const KEEP = NATIVE;
+const kept: Partial<Record<'board' | 'loc', Promise<Session>>> = {};
+
+async function useModel<T>(kind: 'board' | 'loc', fn: (ort: Ort, s: Session) => Promise<T>): Promise<T> {
+  const ort = await runtime();
+  const file = kind === 'board' ? 'scan-board.onnx' : 'scan-locator.onnx';
+  if (KEEP) {
+    if (!kept[kind]) {
+      kept[kind] = (async () => ort.InferenceSession.create(await fileBytes(file)))();
+      kept[kind]!.catch(() => { delete kept[kind]; });
+    }
+    return fn(ort, await kept[kind]!);
+  }
+  const s = await ort.InferenceSession.create(await fileBytes(file));
+  try { return await fn(ort, s); } finally { await s.release().catch(() => {}); }
 }
 
 /** Free the models' memory (they load again on the next scan). */
 export async function releaseScanner() {
-  const l = loading;
-  loading = null;
-  if (!l) return;
-  try { const s = await l; await s.board.release(); await s.loc.release(); } catch { /* ignore */ }
+  for (const k of ['board', 'loc'] as const) {
+    const p = kept[k];
+    delete kept[k];
+    if (p) { try { await (await p).release(); } catch { /* ignore */ } }
+  }
 }
 
 // ---- image helpers (mirror of chessimg2pos/v2/preprocess.py) ----
@@ -149,26 +213,26 @@ function cropTo(img: Img, box: number[], size: number) {
 
 const bbox = (q: Quad) => [Math.min(...q.map((p) => p[0])), Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[0])), Math.max(...q.map((p) => p[1]))];
 
-async function locOnce(s: { ort: Ort; loc: OrtTypes.InferenceSession }, img: Img, region: number[]): Promise<Quad> {
+async function locOnce(ort: Ort, loc: Session, img: Img, region: number[]): Promise<Quad> {
   const [rx0, ry0, rx1, ry1] = region, w = rx1 - rx0, h = ry1 - ry0, side = Math.max(w, h);
   const c = cropTo(img, [rx0, ry0, rx0 + side, ry0 + side], LOC);
   const g = c.getContext('2d')!;
   g.fillStyle = '#000'; // black padding right/bottom, like the Python letterbox
   g.fillRect((w / side) * LOC, 0, LOC, LOC);
   g.fillRect(0, (h / side) * LOC, LOC, LOC);
-  const r = await s.loc.run({ image: toTensor(s.ort, c, LOC) });
+  const r = await loc.run({ image: toTensor(ort, c, LOC) });
   const v = Array.from(r.box.data as Float32Array).map((x) => x * side);
   const q: Quad = v.length === 4 ? [[v[0], v[1]], [v[2], v[1]], [v[2], v[3]], [v[0], v[3]]] : [[v[0], v[1]], [v[2], v[3]], [v[4], v[5]], [v[6], v[7]]];
   return q.map(([x, y]) => [x + rx0, y + ry0]);
 }
 
-async function locate(s: { ort: Ort; loc: OrtTypes.InferenceSession }, img: Img): Promise<Quad> {
+async function locate(ort: Ort, loc: Session, img: Img): Promise<Quad> {
   const W = img.width, H = img.height;
-  const b = bbox(await locOnce(s, img, [0, 0, W, H]));
+  const b = bbox(await locOnce(ort, loc, img, [0, 0, W, H]));
   const bw = b[2] - b[0], bh = b[3] - b[1];
   let r = [Math.max(0, Math.floor(b[0] - 0.1 * bw)), Math.max(0, Math.floor(b[1] - 0.1 * bh)), Math.min(W, Math.floor(b[2] + 0.1 * bw)), Math.min(H, Math.floor(b[3] + 0.1 * bh))];
   if (r[2] - r[0] < 32 || r[3] - r[1] < 32) r = [0, 0, W, H];
-  return locOnce(s, img, r);
+  return locOnce(ort, loc, img, r);
 }
 
 function axisAligned(q: Quad, tol = 0.006) {
@@ -287,11 +351,13 @@ export async function loadImage(file: Blob): Promise<ImageBitmap> {
 
 export async function scanBoard(img: Img): Promise<ScanResult> {
   const t0 = performance.now();
-  const s = await sessions();
-  const q = await locate(s, img);
+  const q = await useModel('loc', (ort, loc) => locate(ort, loc, img));
   const input = axisAligned(q) ? cropTo(img, bbox(q), BOARD) : warpTo(img, q, BOARD);
-  const r = await s.board.run({ board: toTensor(s.ort, input, BOARD) });
-  const sq = r.squares.data as Float32Array, or = softmax(r.orientation.data as Float32Array, 0, 2);
+  const [sq, orient] = await useModel('board', async (ort, board) => {
+    const r = await board.run({ board: toTensor(ort, input, BOARD) });
+    return [Float32Array.from(r.squares.data as Float32Array), Float32Array.from(r.orientation.data as Float32Array)] as const;
+  });
+  const or = softmax(orient, 0, 2);
   const P: number[][] = [];
   for (let i = 0; i < 64; i++) P.push(softmax(sq, i * 13, 13));
   const idx = fix(P);
