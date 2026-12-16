@@ -53,7 +53,7 @@ function EvalChip({ line, pending }: { line: EngineLine | null; pending: boolean
 }
 
 /** "8. g3 Nxg3 9. hxg3 Qxh1+" from the UCI line (stops at the first move it can't read). */
-function lineSan(fen: string, line: EngineLine): string {
+export function lineSan(fen: string, line: EngineLine): string {
   const ucis = (line.pv || line.uci).split(/\s+/).filter(Boolean).slice(0, 12);
   let c: Chess;
   try { c = new Chess(fen); } catch { return line.uci; }

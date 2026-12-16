@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { X, Search, ClipboardPaste, Loader2, ChevronRight } from 'lucide-react';
+import { X, Search, ClipboardPaste, Loader2, ChevronRight, ScanLine } from 'lucide-react';
+import { ScanPosition } from '@/components/ScanPosition';
+import { scanAvailable } from '@/lib/board-scan';
 import { getMonthlyArchives, parseArchiveUrls, getGamesForMonth, type MonthInfo } from '@/lib/chesscom';
 import { parsePastedGames } from '@/lib/chesscom';
 import { cleanPgn, stripMoveExtras } from '@/lib/pgn-clean';
@@ -20,6 +22,7 @@ export function ImportModal({ onClose, onImport }: ImportModalProps) {
   const [monthGames, setMonthGames] = useState<ImportedGame[]>([]);
   const [pgnText, setPgnText] = useState('');
   const [error, setError] = useState('');
+  const [scan, setScan] = useState(false);
 
   async function handleFetchArchives() {
     if (!username.trim()) return;
@@ -105,6 +108,15 @@ export function ImportModal({ onClose, onImport }: ImportModalProps) {
           >
             Paste PGN
           </button>
+          {scanAvailable() && (
+            <button
+              onClick={() => setScan(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium text-ink-300 hover:bg-ink-700 transition-colors"
+            >
+              <ScanLine size={15} />
+              Scan picture
+            </button>
+          )}
         </div>
 
         <div className="p-5 overflow-y-auto" style={{ maxHeight: '60vh' }}>
@@ -196,6 +208,7 @@ export function ImportModal({ onClose, onImport }: ImportModalProps) {
           )}
         </div>
       </div>
+      {scan && <ScanPosition onClose={() => setScan(false)} />}
     </div>
   );
 }

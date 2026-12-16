@@ -22,11 +22,15 @@ jobs:
         with: { node-version: 22, cache: npm }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
       - run: npm ci
       - name: Build web app for Android (relative paths)
         run: npm run build:android
         env:
           CAP_BUILD: '1'
+          # Scan (board image -> position) downloads its model once from this build's release
+          VITE_SCAN_BASE: https://github.com/${{ github.repository }}/releases/download/android-v1.${{ github.run_number }}/
       - name: Add Android project if missing, then sync
         run: |
           [ -d android ] || npx cap add android
@@ -236,18 +240,34 @@ jobs:
           name: ChessLens-debug-apk
           path: ChessLens-1.${{ github.run_number }}.apk
 
+      # Scan's model: chessimg2pos v2 (MIT) with its weights stored as int8 (4x smaller download),
+      # plus ONNX Runtime Web's wasm. Attached to the release; the app downloads them once, on first scan.
+      - name: Board scan model files
+        run: |
+          python3 -m pip install -q onnx==1.23.2 numpy==2.5.5
+          curl -sSL -o v2.zip https://github.com/mdicio/chessimg2pos/releases/download/v0.2.0/chessimg2pos-v2-onnx.zip
+          echo "920df90f3192cdcb8cd2e167ae1c54124d8cf54263ddf4b894b43534420fdb05  v2.zip" | sha256sum -c
+          mkdir -p scan-src scan && unzip -q v2.zip -d scan-src
+          python3 tools/scan-models/compress.py scan-src/board.onnx scan/scan-board.onnx
+          python3 tools/scan-models/compress.py scan-src/locator.onnx scan/scan-locator.onnx
+          cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm scan/scan-ort.wasm
+          cp node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs scan/scan-ort.mjs
+          ls -la scan && sha256sum scan/*
+
       - name: Publish a GitHub Release
         if: github.event_name == 'push' || inputs.release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG=android-v1.${{ github.run_number }}
-          gh release create "$TAG" "ChessLens-1.${{ github.run_number }}.apk" \
+          gh release create "$TAG" "ChessLens-1.${{ github.run_number }}.apk" scan/* \
             --repo "${{ github.repository }}" --target "${{ github.sha }}" \
             --title "ChessLens for Android 1.${{ github.run_number }}" \
             --notes "Android app (own design: dark, mint green, lime). Download ChessLens-1.${{ github.run_number }}.apk below and open it on your phone (allow installing from this source if asked).
 
           From this version on, every release is signed with the same key, so new versions install over the old one and keep your games. If Android says the app can't be installed (versions 1.28 and older were signed with a different key), uninstall the old one once; after that every update installs over it.
+
+          The scan-* files are for Scan (board picture to position); the app downloads them by itself the first time you scan. Board model: chessimg2pos (MIT, github.com/mdicio/chessimg2pos), weights stored as int8. Runtime: ONNX Runtime Web (MIT).
 
           Built from ${{ github.ref_name }} @ ${{ github.sha }}."
 
