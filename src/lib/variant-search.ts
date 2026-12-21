@@ -14,7 +14,7 @@ const WIN = 100_000;
 class Timeout extends Error {}
 
 function expandRows(place: string): string[] {
-  return place.split('/').map((r) => r.replace(/\d/g, (d) => '.'.repeat(Number(d))));
+  return place.split('/').map((r) => r.replace(/\d/g, (d) => '.'.repeat(Number(d))).replace(/\*/g, '.'));
 }
 
 /** Evaluation in centipawns from White's point of view. */
@@ -77,6 +77,33 @@ export function evaluate(variant: VariantId, fen: string): number {
       if ((count[t] ?? 0) === 1) s += t === 'p' ? 60 : 180;
     }
   }
+  if (variant === 'trapdoor' && !raw.includes('*')) {
+    // Before the ring drops (after Black's 12th move): pieces on the edge will be lost, a king there loses.
+    const ply = (Number(parts[5] ?? 1) - 1) * 2 + (parts[1] === 'b' ? 1 : 0);
+    const past = ply >= 24; // the search looked beyond the drop on the board without walls
+    const w = past ? 1 : Math.max(0, (ply - 6) / 18);
+    const kw8 = Math.min(1, ply / 22);
+    let wFalls = false, bFalls = false;
+    for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+      if (r !== 0 && r !== 7 && f !== 0 && f !== 7) continue;
+      const ch = rows[r]?.[f];
+      if (!ch || ch === '.') continue;
+      const white = ch === ch.toUpperCase();
+      const t = ch.toLowerCase();
+      if (t === 'k') {
+        if (white) wFalls = true; else bFalls = true;
+        // no empty inner square next to it: it needs moves to make room first
+        let exit = false;
+        for (let dr = -1; dr <= 1; dr++) for (let df = -1; df <= 1; df++) {
+          const rr = r + dr, ff = f + df;
+          if (rr >= 1 && rr <= 6 && ff >= 1 && ff <= 6 && rows[rr]?.[ff] === '.') exit = true;
+        }
+        if (!exit && !past) s += (white ? -1 : 1) * 350 * kw8;
+      }
+      s += (white ? -1 : 1) * (t === 'k' ? 120 + 1400 * kw8 * kw8 : (VAL[t] ?? 0) * (past ? 1 : 0.6 * w));
+    }
+    if (past && (wFalls || bFalls)) return wFalls && bFalls ? 0 : wFalls ? -50_000 : 50_000;
+  }
   if (variant === 'horde' && nw > 0) s += 40; // the horde's pawn mass is worth a bit more than its count
   return s;
 }
@@ -104,6 +131,10 @@ export function chooseMove(b: Board, { variant, level }: SearchOpts): string | n
   };
   const stat = () => (b.turn() ? 1 : -1) * evaluate(variant, b.fen());
   const tick = () => { if ((++nodes & 1023) === 0 && Date.now() > deadline) throw new Timeout(); };
+  // Trap Door: the drop (after Black's 12th move) ends the line - score it there, before anyone can step off the edge
+  const atDrop = variant === 'trapdoor'
+    ? () => { const f = b.fen(); if (f.includes('*')) return false; const p = f.split(' '); return (Number(p[5]) - 1) * 2 + (p[1] === 'b' ? 1 : 0) >= 24; }
+    : () => false;
 
   function order(moves: string[], first?: string): string[] {
     const cap: string[] = [], quiet: string[] = [];
@@ -120,6 +151,7 @@ export function chooseMove(b: Board, { variant, level }: SearchOpts): string | n
     tick();
     const moves = b.legalMoves().split(' ').filter(Boolean);
     if (moves.length === 0) return terminal(ply);
+    if (atDrop()) return stat();
     const stand = stat();
     if (qd <= 0) return stand;
     if (stand >= beta) return stand;
@@ -139,6 +171,7 @@ export function chooseMove(b: Board, { variant, level }: SearchOpts): string | n
     tick();
     const moves = b.legalMoves().split(' ').filter(Boolean);
     if (moves.length === 0) return terminal(ply);
+    if (atDrop()) return stat();
     if (depth <= 0) return qsearch(alpha, beta, ply, qLimit);
     let best = -Infinity;
     for (const m of order(moves)) {

@@ -4,6 +4,7 @@ import { ArrowLeft, Bot, Crown, Flag, Loader2, RotateCcw, Shuffle, Users } from 
 import { VariantBoard } from './VariantBoard';
 import {
   VARIANTS, variantById, loadFfish, ffishWasmUrl, makeBoard, placementOf, handsOf, checksLeft, endReason, random960,
+  trapdoorFallen, wallsOf, TRAPDOOR_PLY,
   type VariantId, type VariantInfo,
 } from '@/lib/classic-variants';
 import type { BotLevel } from '@/lib/variant-search';
@@ -123,6 +124,13 @@ interface Snap {
 function snapshot(ff: FairyStockfish, v: VariantInfo, g: VGame): Snap {
   const b = makeBoard(ff, v, g.startFen, g.ucis);
   try {
+    const fell = v.id === 'trapdoor' ? trapdoorFallen(ff, g.startFen, g.ucis) : null;
+    if (fell) {
+      const result = fell.w && fell.b ? '1/2-1/2' : fell.w ? '0-1' : '1-0';
+      const reason = fell.w && fell.b ? 'Both kings fell through the trap doors: draw.'
+        : `${fell.w ? 'White' : 'Black'}'s king fell through a trap door.`;
+      return { fen: b.fen(), legal: [], white: b.turn(), check: false, over: true, result, reason };
+    }
     const legal = b.legalMoves().split(' ').filter(Boolean);
     const over = b.isGameOver(true) || legal.length === 0;
     return {
@@ -219,6 +227,14 @@ function VariantGame({ ff, game, setGame, onLeave }: { ff: FairyStockfish; game:
     : null;
 
   const hands = v.id === 'crazyhouse' ? handsOf(snap.fen) : null;
+  const walls = useMemo(() => wallsOf(snap.fen), [snap.fen]);
+  const boardMarks = useMemo(() => {
+    if (walls.length === 0) return marks;
+    const m = new Map(marks);
+    for (const w of walls) m.set(w as Key, 'vb-hole');
+    return m;
+  }, [marks, walls]);
+  const dropIn = v.id === 'trapdoor' && game.ucis.length < TRAPDOOR_PLY ? TRAPDOOR_PLY - game.ucis.length : 0;
   const checks = v.id === '3check' ? checksLeft(snap.fen) : null;
   const youAre = game.human === 'both' ? null : game.human;
   const winner = game.resigned ? (game.resigned === 'w' ? 'b' : 'w') : snap.result === '1-0' ? 'w' : snap.result === '0-1' ? 'b' : null;
@@ -252,7 +268,7 @@ function VariantGame({ ff, game, setGame, onLeave }: { ff: FairyStockfish; game:
         {hand(topSide)}
         <div className="neon-board relative overflow-hidden rounded-lg">
           <VariantBoard fen={placementOf(snap.fen)} orientation={orientation} turn={turn} movable={humanToMove ? turn : null}
-            dests={dests} lastMove={lastMove} marks={marks} onMove={onMove} onSelect={onSelect} />
+            dests={dests} lastMove={lastMove} marks={boardMarks} onMove={onMove} onSelect={onSelect} />
           {promo && (
             <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/50">
               <div className="flex gap-2 rounded-xl bg-ink-800 p-3">
@@ -283,6 +299,13 @@ function VariantGame({ ff, game, setGame, onLeave }: { ff: FairyStockfish; game:
             <span className="ml-auto flex items-center gap-1 text-xs font-normal text-ink-400">{game.human === 'both' ? <><Users size={13} /> Two players</> : <><Bot size={13} /> Computer · {game.level}</>}</span>
           </p>
           <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-ink-300">{v.rules.map((r) => <li key={r}>{r}</li>)}</ul>
+          {v.id === 'trapdoor' && !over && (
+            <p className={`mt-2 rounded-lg px-2.5 py-1.5 text-sm ${dropIn > 0 && dropIn <= 6 ? 'bg-red-500/15 text-red-200' : 'bg-ink-900/60 text-brand-200'}`}>
+              {dropIn > 0
+                ? `The trap doors open in ${dropIn} half-move${dropIn === 1 ? '' : 's'} (after Black's 12th move). Get off the edge!`
+                : 'The outer ring has fallen: the game goes on in the 6×6 middle.'}
+            </p>
+          )}
           {checks && (
             <p className="mt-2 rounded-lg bg-ink-900/60 px-2.5 py-1.5 text-sm text-brand-200">Checks given: White {3 - checks.w}/3 · Black {3 - checks.b}/3</p>
           )}

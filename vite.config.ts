@@ -3,14 +3,12 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { fileURLToPath, URL } from 'node:url';
 
-const fromCdn = (url: URL) => ['https://cdn.jsdelivr.net', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'].includes(url.origin);
-
 export default defineConfig({
   plugins: [
     react(),
     // The website as an installable app that works offline (iPhone: Share > Add to Home Screen).
     // The service worker saves the whole app on the first visit; the big optional files (puzzle database,
-    // Maia model, board-scan reader) are saved the first time they are used, or all at once from Settings.
+    // board-scan reader; not the Maia model) are saved the first time they are used, or all at once from Settings.
     // Not in the Android app (CAP_BUILD), which already has everything inside the APK.
     VitePWA({
       disable: !!process.env.CAP_BUILD,
@@ -38,14 +36,17 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/scan\//, /^\/models\//, /^\/puzzles\.csv/],
         cleanupOutdatedCaches: true,
+        // (These functions are copied into the service worker as text: they can't use anything from this file.)
         runtimeCaching: [
           {
-            urlPattern: ({ url, sameOrigin }) => sameOrigin && (url.pathname === '/puzzles.csv' || url.pathname.startsWith('/models/')),
-            handler: 'CacheFirst',
-            options: { cacheName: 'chesslens-big-files', cacheableResponse: { statuses: [200] } },
+            // The puzzle database: served from the copy "Save everything for offline" made, else straight from the
+            // network. Never copied while it streams (that stalled big downloads on iPhone). The save itself asks
+            // for "?save=1", which no route matches, so it doesn't go through the service worker at all.
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname === '/puzzles.csv' && !url.search,
+            handler: async ({ request }) => (await (await caches.open('chesslens-big-files')).match(request.url)) || fetch(request),
           },
           {
-            urlPattern: ({ url }) => fromCdn(url),
+            urlPattern: ({ url }) => url.origin === 'https://fonts.googleapis.com' || url.origin === 'https://fonts.gstatic.com',
             handler: 'CacheFirst',
             options: { cacheName: 'chesslens-cdn', cacheableResponse: { statuses: [0, 200] }, expiration: { maxEntries: 60 } },
           },

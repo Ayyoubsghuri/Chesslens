@@ -3,7 +3,7 @@
 import Module from 'ffish-es6';
 import type { FairyStockfish } from 'ffish-es6';
 import { chooseMove, type BotLevel } from './variant-search';
-import type { VariantId } from './classic-variants';
+import { addCustomVariants, makeBoard, variantById, type VariantId } from './classic-variants';
 
 interface Req { id: number; wasm: string; uci: string; variant: VariantId; is960: boolean; startFen: string; ucis: string[]; level: BotLevel }
 
@@ -14,8 +14,8 @@ self.onmessage = async (e: MessageEvent<Req>) => {
   try {
     if (!ffP) ffP = Module({ locateFile: () => r.wasm });
     const ff = await ffP;
-    const b = new ff.Board(r.uci, r.startFen, r.is960);
-    for (const u of r.ucis) if (!b.push(u)) break;
+    addCustomVariants(ff);
+    const b = makeBoard(ff, variantById(r.variant), r.startFen, r.ucis);
     const move = chooseMove(b, { variant: r.variant, level: r.level });
     b.delete();
     (self as unknown as Worker).postMessage({ id: r.id, move });

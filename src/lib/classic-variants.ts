@@ -10,7 +10,7 @@ import wasmUrl from 'ffish-es6/ffish.wasm?url';
 
 export type VariantId =
   | 'chess960' | 'kingofthehill' | '3check' | 'atomic' | 'antichess'
-  | 'horde' | 'racingkings' | 'crazyhouse' | 'torpedo' | 'extinction';
+  | 'horde' | 'racingkings' | 'crazyhouse' | 'torpedo' | 'extinction' | 'trapdoor';
 
 export interface VariantInfo {
   id: VariantId;
@@ -45,9 +45,53 @@ export const VARIANTS: VariantInfo[] = [
     rules: ['Normal chess rules.', 'A pawn may always move two squares forward if both are empty, not only from its starting square (en passant works after it).'] },
   { id: 'extinction', uci: 'extinction', name: 'Extinction', emoji: '🦖', short: 'Lose all pieces of one kind (e.g. both rooks) and you lose.',
     rules: ['No check or checkmate: the king is a normal piece and can be captured.', 'You lose when every piece of one kind is gone: your king, your queen, both rooks, both bishops, both knights or all your pawns.', 'Pawns may promote to a king.'] },
+  { id: 'trapdoor', uci: 'chess', name: 'Trap Door', emoji: '🕳️', short: 'After move 12 the outer ring of squares falls away, with every piece on it.',
+    rules: ['Normal chess rules until Black has played move 12.', 'Then the outer ring (the a and h files, the 1st and 8th ranks) drops out of the board, and every piece standing on it is gone. If your king is on it, you lose.', 'The game goes on in the 6×6 middle. No castling there; pawns promote on the new last rank (the 7th for White, the 2nd for Black).'] },
 ];
 
 export const variantById = (id: VariantId) => VARIANTS.find((v) => v.id === id) ?? VARIANTS[0];
+
+/** Trap Door: the ring drops after Black's 12th move (24 half-moves). */
+export const TRAPDOOR_PLY = 24;
+/** ffish variant for the board after the drop: the ring is wall squares ("*" in the FEN). */
+const TRAPDOOR_UCI = 'trapdoor6';
+const TRAPDOOR_CONFIG = `[${TRAPDOOR_UCI}:chess]\npromotionRegionWhite = *7\npromotionRegionBlack = *2\ncastling = false\n`;
+const configured = new WeakSet<object>();
+/** Adds the variants ffish doesn't ship (Trap Door's small board). Call once per ffish instance. */
+export function addCustomVariants(ff: FairyStockfish) {
+  if (configured.has(ff)) return;
+  ff.loadVariantConfig(TRAPDOOR_CONFIG);
+  configured.add(ff);
+}
+
+const onRing = (r: number, f: number) => r === 0 || r === 7 || f === 0 || f === 7;
+
+/** The position after the trap doors open: ring squares become walls. Says whose king fell, if any. */
+export function trapdoorDrop(fen: string): { fen: string; fell: { w: boolean; b: boolean } } {
+  const parts = fen.split(' ');
+  const rows = parts[0].split('/').map((row) => row.replace(/\d/g, (d) => '.'.repeat(Number(d))).split(''));
+  const fell = { w: false, b: false };
+  rows.forEach((row, r) => row.forEach((ch, f) => {
+    if (!onRing(r, f)) return;
+    if (ch === 'K') fell.w = true;
+    if (ch === 'k') fell.b = true;
+    row[f] = '*';
+  }));
+  const place = rows.map((row) => row.join('').replace(/\.+/g, (m) => String(m.length))).join('/');
+  return { fen: [place, parts[1], '-', '-', parts[4] ?? '0', parts[5] ?? '13'].join(' '), fell };
+}
+
+/** Trap Door: whose king fell through when the ring dropped (null before the drop or if none did). */
+export function trapdoorFallen(ff: FairyStockfish, startFen: string, ucis: string[]): { w: boolean; b: boolean } | null {
+  if (ucis.length < TRAPDOOR_PLY) return null;
+  const b = new ff.Board('chess', startFen);
+  try {
+    for (const u of ucis.slice(0, TRAPDOOR_PLY)) if (!b.push(u)) return null;
+    if (b.isGameOver(true)) return null;
+    const { fell } = trapdoorDrop(b.fen());
+    return fell.w || fell.b ? fell : null;
+  } finally { b.delete(); }
+}
 
 let ffP: Promise<FairyStockfish> | null = null;
 /** ffish, loaded once (0.9 MB wasm). */
@@ -56,6 +100,7 @@ export function loadFfish(): Promise<FairyStockfish> {
     ffP = Module({ locateFile: () => new URL(wasmUrl, location.href).href }).then((ff) => {
       // ffish sets up its variant table when the first board is made (startingFen() is empty before that)
       new ff.Board('chess').delete();
+      addCustomVariants(ff);
       return ff;
     });
     ffP.catch(() => { ffP = null; });
@@ -85,13 +130,44 @@ export function random960(): string {
 
 /** A new ffish board for the variant, at `startFen`, with `ucis` played. */
 export function makeBoard(ff: FairyStockfish, v: VariantInfo, startFen: string, ucis: string[]): Board {
+  if (v.id === 'trapdoor' && ucis.length >= TRAPDOOR_PLY) {
+    addCustomVariants(ff);
+    const pre = new ff.Board('chess', startFen);
+    let ok = true;
+    for (const u of ucis.slice(0, TRAPDOOR_PLY)) if (!pre.push(u)) { ok = false; break; }
+    // the game ended before the drop, or a king fell through: stay on the board as it was
+    if (!ok || pre.isGameOver(true)) return pre;
+    const drop = trapdoorDrop(pre.fen());
+    if (drop.fell.w || drop.fell.b) return pre;
+    pre.delete();
+    const b = new ff.Board(TRAPDOOR_UCI, drop.fen);
+    for (const u of ucis.slice(TRAPDOOR_PLY)) if (!b.push(u)) break;
+    return b;
+  }
   const b = new ff.Board(v.uci, startFen, v.id === 'chess960');
   for (const u of ucis) if (!b.push(u)) break;
   return b;
 }
 
 /** The piece placement for chessground: no pocket ("[...]") and no promoted-piece marks ("~"). */
-export const placementOf = (fen: string) => fen.split(' ')[0].replace(/\[.*\]$/, '').replace(/~/g, '');
+export const placementOf = (fen: string) =>
+  fen.split(' ')[0].replace(/\[.*\]$/, '').replace(/~/g, '')
+    // wall squares (Trap Door's fallen ring) are empty squares for chessground
+    .split('/').map((row) => row.replace(/\*/g, '1').replace(/\d+/g, (d) => String([...d].reduce((a, c) => a + Number(c), 0)))).join('/');
+
+/** The wall squares in a FEN, e.g. ['a1', 'b1', ...]. */
+export function wallsOf(fen: string): string[] {
+  const out: string[] = [];
+  fen.split(' ')[0].replace(/\[.*\]$/, '').split('/').forEach((row, r) => {
+    let f = 0;
+    for (const ch of row.replace(/~/g, '')) {
+      if (/\d/.test(ch)) { f += Number(ch); continue; }
+      if (ch === '*') out.push('abcdefgh'[f] + (8 - r));
+      f++;
+    }
+  });
+  return out;
+}
 
 /** Crazyhouse hands from the FEN: { w: 'QPP', b: 'n' } (piece letters, upper case). */
 export function handsOf(fen: string): { w: string; b: string } {
