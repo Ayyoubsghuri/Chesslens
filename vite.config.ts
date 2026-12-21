@@ -1,9 +1,58 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 import { fileURLToPath, URL } from 'node:url';
 
+const fromCdn = (url: URL) => ['https://cdn.jsdelivr.net', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'].includes(url.origin);
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    // The website as an installable app that works offline (iPhone: Share > Add to Home Screen).
+    // The service worker saves the whole app on the first visit; the big optional files (puzzle database,
+    // Maia model, board-scan reader) are saved the first time they are used, or all at once from Settings.
+    // Not in the Android app (CAP_BUILD), which already has everything inside the APK.
+    VitePWA({
+      disable: !!process.env.CAP_BUILD,
+      registerType: 'autoUpdate',
+      injectRegister: 'script-defer',
+      manifest: {
+        name: 'ChessLens',
+        short_name: 'ChessLens',
+        description: 'Analyze your chess games, play variants, puzzles and an AI coach.',
+        start_url: '/',
+        scope: '/',
+        display: 'standalone',
+        background_color: '#0a0a0a',
+        theme_color: '#0a0a0a',
+        icons: [
+          { src: '/pwa/icon-192.png', sizes: '192x192', type: 'image/png' },
+          { src: '/pwa/icon-512.png', sizes: '512x512', type: 'image/png' },
+          { src: '/pwa/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,mjs,css,html,wasm,png,jpg,svg,ico,woff,woff2,webmanifest,mp3,ogg,wav,json,txt}'],
+        globIgnores: ['scan/**', 'scan-test/**', 'models/**', 'puzzles.csv'],
+        maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+        navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/scan\//, /^\/models\//, /^\/puzzles\.csv/],
+        cleanupOutdatedCaches: true,
+        runtimeCaching: [
+          {
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && (url.pathname === '/puzzles.csv' || url.pathname.startsWith('/models/')),
+            handler: 'CacheFirst',
+            options: { cacheName: 'chesslens-big-files', cacheableResponse: { statuses: [200] } },
+          },
+          {
+            urlPattern: ({ url }) => fromCdn(url),
+            handler: 'CacheFirst',
+            options: { cacheName: 'chesslens-cdn', cacheableResponse: { statuses: [0, 200] }, expiration: { maxEntries: 60 } },
+          },
+        ],
+      },
+    }),
+  ],
 
   base: '/',
   resolve: {

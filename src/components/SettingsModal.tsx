@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { MessageCircle, X, Settings as SettingsIcon, Cpu, Sparkles, Volume2, Film, ClipboardPaste } from 'lucide-react';
 import type { Settings } from '@/lib/types';
 import { COACH_VOICES, DEFAULT_COACH_VOICE } from '@/lib/tts';
+import { OfflineSection } from '@/components/OfflineSection';
 
 interface SettingsModalProps {
   settings: Settings;
@@ -54,6 +55,7 @@ export function SettingsModal({ settings, onSave, onClose }: SettingsModalProps)
         </div>
 
         <div className="p-5 space-y-5">
+          <OfflineSection />
           <div>
             <label className="flex items-center gap-2 text-sm font-medium text-ink-200 mb-1.5">
               <Cpu size={14} /> Engine Depth: {local.analysisDepth}

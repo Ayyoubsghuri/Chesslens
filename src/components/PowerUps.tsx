@@ -246,7 +246,7 @@ function PowerGameScreen({ game, setGame, onLeave }: { game: PowerGame; setGame:
     : '';
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,560px)_1fr]">
+    <div className="vt-game mx-auto grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,560px)_1fr]">
       <div className="min-w-0">
         <div className="neon-board">
           <VariantBoard fen={game.fen.split(' ')[0]} orientation={orientation} turn={chess.turn()} movable={myTurn && !aim ? 'w' : null}

@@ -23,7 +23,7 @@ import { GameCoach, CoachModeTabs, type CoachMode } from '@/components/GameCoach
 import { getGameOutcome } from '@/lib/outcome';
 import { sceneSquares, sceneLines, type SceneLine, type ExplainInput, type Scene, type SceneArrow, type SceneEval } from '@/lib/coach-explain';
 import type { AnalysisResult, AnalyzedMove, MoveQuality, PieceColor } from '@/lib/types';
-import { isNeon } from '@/skin';
+import { isNeon, appRules } from '@/skin';
 import { CcBadge, CC_SHOWN } from '@/components/CcBadge';
 import { EngineLines } from '@/components/EngineLines';
 import { GameVideoSheet } from '@/components/GameVideo';
@@ -1057,13 +1057,15 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
       { q: 'mistake', label: 'Mistake' },
       { q: 'miss', label: 'Miss' },
       { q: 'blunder', label: 'Blunder' },
-      // app-only labels: listed only when the game has them
-      { q: 'interesting', label: 'Interesting' },
-      { q: 'novelty', label: 'Novelty' },
-      { q: 'forced', label: 'Forced' },
-      { q: 'forcedLoss', label: 'Forced (lost)' },
+      // app-only labels: always listed in the app (with 0 when the game has none)
+      ...(appRules ? [
+        { q: 'interesting' as MoveQuality, label: 'Interesting' },
+        { q: 'novelty' as MoveQuality, label: 'Novelty' },
+        { q: 'forced' as MoveQuality, label: 'Forced' },
+        { q: 'forcedLoss' as MoveQuality, label: 'Forced (lost)' },
+      ] : []),
     ];
-    return categories.filter(({ q }) => !['interesting', 'novelty', 'forced', 'forcedLoss'].includes(q) || moves.some((m) => correctedQuality(m) === q)).map(({ q, label }) => ({
+    return categories.map(({ q, label }) => ({
       q, label,
       whiteCount: moves.filter(m => m.color === 'w' && correctedQuality(m) === q).length,
       blackCount: moves.filter(m => m.color === 'b' && correctedQuality(m) === q).length,
@@ -1454,10 +1456,10 @@ export function AnalysisView({ analysis, currentIndex, onIndexChange, depth = 12
                   {q === 'mistake' && <span className="text-[10px] font-bold text-white leading-none">?</span>}
                   {q === 'miss' && <XCircle size={12} className="text-white" />}
                   {q === 'blunder' && <span className="text-[9px] font-bold text-white leading-none">??</span>}
-                  {q === 'interesting' && <span className="text-[9px] font-bold text-white leading-none">!?</span>}
-                  {q === 'forced' && <span className="text-[11px] font-bold text-white leading-none">□</span>}
-                  {q === 'forcedLoss' && <span className="text-[9px] font-bold text-white leading-none">?□</span>}
-                  {q === 'novelty' && <span className="text-[10px] font-bold text-white leading-none">N</span>}
+                  {q === 'interesting' && <span className="text-[9px] font-bold text-white leading-none">?✦</span>}
+                  {q === 'forced' && <span className="text-[11px] font-bold text-white leading-none">→</span>}
+                  {q === 'forcedLoss' && <span className="text-[9px] font-bold text-white leading-none">→?</span>}
+                  {q === 'novelty' && <span className="text-[10px] font-bold text-white leading-none">✺</span>}
                 </div>
                 <span className="flex-1 text-left pl-4 text-sm font-bold font-mono" style={{ color: meta.color }}>{blackCount}</span>
               </div>

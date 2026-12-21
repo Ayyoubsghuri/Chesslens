@@ -304,7 +304,7 @@ function GameScreen({ game, setGame, onNew }: { game: Game; setGame: (g: Game | 
   const theirCard = game.mode === 'computer' && game.human ? db[other(game.human)] : null;
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,560px)_1fr]">
+    <div className="vt-game mx-auto grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,560px)_1fr]">
       <div className="min-w-0">
         <div className="neon-board relative overflow-hidden rounded-lg">
           <VariantBoard

@@ -23,10 +23,10 @@ export type MoveQuality =
   | 'mistake'
   | 'blunder'
   | 'miss'
-  | 'interesting' // !?  a tricky, speculative move that sets a trap, though not the engine's best (app)
-  | 'forced'      // □   the only legal move (app)
-  | 'forcedLoss'  // ?□  forced, and the position is lost whatever is played (app)
-  | 'novelty';    // N   the first sound move out of known opening theory (app)
+  | 'interesting' // ?✦  a tricky, speculative move that sets a trap, though not the engine's best (app)
+  | 'forced'      // →   the only legal move (app)
+  | 'forcedLoss'  // →?  forced, and the position is lost whatever is played (app)
+  | 'novelty';    // ✺   the first sound move out of known opening theory (app)
 
 export interface OpeningInfo {
   eco: string;
