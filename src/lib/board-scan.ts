@@ -10,6 +10,7 @@
  * - on the website: from the site itself (the build puts them in /scan/) into the browser's Cache Storage.
  */
 import { Capacitor } from '@capacitor/core';
+import { downloadWithProgress } from '@/lib/fetch-progress';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import type * as OrtTypes from 'onnxruntime-web';
 import { isNative } from '@/native';
@@ -60,19 +61,7 @@ export async function scanDownloaded(): Promise<boolean> {
 
 /** Website: fetch one file with progress into Cache Storage. */
 async function webDownload(name: string, onBytes: (b: number) => void) {
-  const r = await fetch(webUrl(name), { cache: 'no-store' });
-  if (!r.ok || !r.body) throw new Error(`${name}: HTTP ${r.status}`);
-  const reader = r.body.getReader();
-  const parts: Uint8Array[] = [];
-  let got = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value);
-    got += value.length;
-    onBytes(got);
-  }
-  const blob = new Blob(parts as BlobPart[]);
+  const blob = await downloadWithProgress(webUrl(name), onBytes);
   if (blob.size < 10_000) throw new Error('The download was incomplete.');
   const c = await openCache();
   if (c) await c.put(webUrl(name), new Response(blob, { headers: { 'content-type': 'application/octet-stream' } }));

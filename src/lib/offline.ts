@@ -6,6 +6,7 @@
  */
 import { downloadScanFiles, scanDownloaded, SCAN_DOWNLOAD_MB } from '@/lib/board-scan';
 import { isNative } from '@/native';
+import { downloadWithProgress } from '@/lib/fetch-progress';
 
 const BIG = 'chesslens-big-files';
 
@@ -47,20 +48,10 @@ export async function saveAllOffline(onProgress: (f: number) => void): Promise<v
   for (const it of ITEMS) {
     const c = await caches.open(it.cache);
     if (await c.match(abs(it.url))) { doneMb += it.mb; onProgress(doneMb / total); continue; }
-    const r = await fetch(abs(it.url), { mode: it.cors ? 'cors' : 'no-cors', cache: 'no-store' });
-    if (!r.ok || !r.body) throw new Error(`${it.url}: HTTP ${r.status}`);
-    const reader = r.body.getReader();
-    const parts: Uint8Array[] = [];
-    let got = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      parts.push(value);
-      got += value.length;
-      onProgress((doneMb + Math.min(it.mb, got / 1e6)) / total);
-    }
-    const type = r.headers.get('content-type') || 'application/octet-stream';
-    await c.put(abs(it.url), new Response(new Blob(parts as BlobPart[], { type }), { headers: { 'content-type': type } }));
+    // "?save" keeps the service worker out of this download (it only serves the saved copy), see vite.config.ts
+    const blob = await downloadWithProgress(abs(`${it.url}?save=1`), (got) => onProgress((doneMb + Math.min(it.mb, got / 1e6)) / total));
+    if (blob.size < it.mb * 1e6 * 0.5) throw new Error('The download was incomplete. Press Save again.');
+    await c.put(abs(it.url), new Response(blob, { headers: { 'content-type': blob.type || 'text/csv' } }));
     doneMb += it.mb;
     onProgress(doneMb / total);
   }
