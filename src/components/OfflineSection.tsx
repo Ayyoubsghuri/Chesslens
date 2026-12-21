@@ -18,7 +18,7 @@ export function OfflineSection() {
   return (
     <div className="rounded-xl border border-ink-700 bg-ink-800/50 p-3">
       <p className="flex items-center gap-2 text-sm font-medium text-ink-200"><CloudDownload size={14} /> Use offline</p>
-      <p className="mt-1 text-xs text-ink-400">The app itself is already saved on this device. This also saves the puzzle database, the Maia game rating and the board scanner ({OFFLINE_TOTAL_MB} MB), so everything works with no internet. On iPhone: Share, then Add to Home Screen.</p>
+      <p className="mt-1 text-xs text-ink-400">The app itself is already saved on this device. This also saves the puzzle database and the board scanner ({OFFLINE_TOTAL_MB} MB), so everything works with no internet. On iPhone: Share, then Add to Home Screen.</p>
       {state === 'saved' ? (
         <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-brand-300"><Check size={14} /> Everything is saved for offline use.</p>
       ) : state === 'saving' ? (

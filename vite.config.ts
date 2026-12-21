@@ -3,14 +3,14 @@ import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { fileURLToPath, URL } from 'node:url';
 
-const fromCdn = (url: URL) => ['https://cdn.jsdelivr.net', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'].includes(url.origin);
+const fromCdn = (url: URL) => ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'].includes(url.origin);
 
 export default defineConfig({
   plugins: [
     react(),
     // The website as an installable app that works offline (iPhone: Share > Add to Home Screen).
     // The service worker saves the whole app on the first visit; the big optional files (puzzle database,
-    // Maia model, board-scan reader) are saved the first time they are used, or all at once from Settings.
+    // board-scan reader; not the Maia model) are saved the first time they are used, or all at once from Settings.
     // Not in the Android app (CAP_BUILD), which already has everything inside the APK.
     VitePWA({
       disable: !!process.env.CAP_BUILD,
@@ -40,7 +40,7 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
-            urlPattern: ({ url, sameOrigin }) => sameOrigin && (url.pathname === '/puzzles.csv' || url.pathname.startsWith('/models/')),
+            urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname === '/puzzles.csv',
             handler: 'CacheFirst',
             options: { cacheName: 'chesslens-big-files', cacheableResponse: { statuses: [200] } },
           },

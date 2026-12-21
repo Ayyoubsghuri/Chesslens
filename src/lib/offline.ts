@@ -1,22 +1,17 @@
 /**
  * Website as an offline app: the service worker (vite-plugin-pwa) saves the app itself on the first visit.
  * These are the big optional files, saved the first time they are used, or all at once with saveAllOffline():
- * the puzzle database, the Maia rating model (with its ONNX Runtime from the CDN) and the board-scan reader.
+ * the puzzle database and the board-scan reader (the Maia rating model is left out: it isn't needed offline).
  * They go into the same caches the service worker reads from, so they work offline afterwards.
  */
 import { downloadScanFiles, scanDownloaded, SCAN_DOWNLOAD_MB } from '@/lib/board-scan';
 import { isNative } from '@/native';
 
 const BIG = 'chesslens-big-files';
-const CDN = 'chesslens-cdn';
-const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.17.0/dist/';
 
 interface Item { url: string; cache: string; mb: number; cors: boolean }
 const ITEMS: Item[] = [
   { url: '/puzzles.csv', cache: BIG, mb: 74, cors: true },
-  { url: '/models/maia3-5m.onnx', cache: BIG, mb: 21, cors: true },
-  { url: `${ORT}ort.min.js`, cache: CDN, mb: 0.4, cors: true },
-  { url: `${ORT}ort-wasm-simd.wasm`, cache: CDN, mb: 10, cors: true },
 ];
 export const OFFLINE_TOTAL_MB = Math.round(ITEMS.reduce((s, i) => s + i.mb, 0) + SCAN_DOWNLOAD_MB);
 
@@ -24,9 +19,20 @@ export const offlineSupported = () => !isNative() && typeof window !== 'undefine
 
 const abs = (u: string) => new URL(u, location.href).href;
 
+/** Earlier versions also saved the Maia model and its runtime: free that space. */
+async function dropMaia() {
+  try {
+    const big = await caches.open(BIG);
+    for (const k of await big.keys()) if (new URL(k.url).pathname.startsWith('/models/')) await big.delete(k);
+    const cdn = await caches.open('chesslens-cdn');
+    for (const k of await cdn.keys()) if (k.url.includes('onnxruntime-web')) await cdn.delete(k);
+  } catch { /* ignore */ }
+}
+
 /** True when every big file is saved on this device. */
 export async function allSavedOffline(): Promise<boolean> {
   if (!offlineSupported()) return false;
+  await dropMaia();
   for (const it of ITEMS) {
     const c = await caches.open(it.cache);
     if (!(await c.match(abs(it.url)))) return false;
