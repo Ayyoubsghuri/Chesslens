@@ -178,7 +178,7 @@ function BotGameScreen({ game, setGame, onLeave }: { game: BotGame; setGame: (g:
   const won = chess.isCheckmate() && turn !== game.human;
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,560px)_1fr]">
+    <div className="vt-game mx-auto grid max-w-6xl gap-4 lg:grid-cols-[minmax(0,560px)_1fr]">
       <div className="min-w-0">
         <div className="neon-board relative overflow-hidden rounded-lg">
           <VariantBoard fen={fen} orientation={orientation} turn={turn} movable={myTurn ? turn : null} dests={dests} lastMove={lastMove} onMove={onMove} />

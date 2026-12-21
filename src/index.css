@@ -315,3 +315,17 @@ html.skin-neon .vb-board, html.skin-neon .vb-board cg-container, html.skin-neon 
 /* The board library rounds the board to a multiple of 8 px (crisp squares): centre it so the few spare pixels are split evenly */
 html.skin-neon .cg-wrap cg-container { left: 50%; transform: translateX(-50%); }
 @media (max-width: 639px) { .cg-wrap cg-container { left: 50%; transform: translateX(-50%); } }
+
+/* Variants: theater mode (big screens). The page goes full-window and the board grows to the screen height. */
+.variant-theater {
+  position: fixed; inset: 0; z-index: 60; overflow-y: auto;
+  padding: 16px 28px 28px;
+  background: rgb(var(--ink-950, 10 10 12));
+}
+@media (min-width: 1024px) {
+  .variant-theater .vt-game {
+    max-width: none;
+    grid-template-columns: min(calc(100vh - 190px), calc(100vw - 500px)) minmax(320px, 420px) !important;
+    justify-content: center;
+  }
+}
