@@ -89,6 +89,7 @@ export function VariantBoard({ fen, orientation, turn, movable, dests, lastMove,
         .vb-board square.vb-land { background: radial-gradient(circle, rgba(250,204,21,.6) 24%, rgba(250,204,21,0) 28%); }
         .vb-board square.vb-portal-blue { box-shadow: inset 0 0 0 4px #38bdf8, inset 0 0 18px #38bdf8; }
         .vb-board square.vb-portal-orange { box-shadow: inset 0 0 0 4px #fb923c, inset 0 0 18px #fb923c; }
+        .vb-board square.vb-hole { background: repeating-linear-gradient(45deg, #050506 0 6px, #111114 6px 12px); box-shadow: inset 0 0 12px #000; }
         .vb-board square.vb-drop { background: radial-gradient(circle, rgba(129,182,76,.55) 20%, rgba(129,182,76,0) 24%); }
       `}</style>
       <div ref={el} className="vb-board w-full aspect-square" />
